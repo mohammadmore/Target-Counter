@@ -9,6 +9,7 @@ import { timeAgo } from '../page/chrome';
 import NumberInput from '../components/NumberInput';
 import DigitWheel, { wheelColor } from './DigitWheel';
 import { EDITOR_ERRORS, EDITOR_STRINGS } from './strings';
+import { createSubmitter } from './submission';
 
 /** Beyond this many digits the wheels get too small to use; the typed input is enough. */
 const MAX_WHEELS = 10;
@@ -53,6 +54,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [history, setHistory] = useState<{ entries: HistoryEntry[]; undoableId: number | null } | null>(null);
+  const [sendOnce] = useState(() => createSubmitter());
   const messageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => ensureFont(config), [config]);
@@ -121,7 +123,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
     if (!token || busy) return;
     setBusy(true);
     try {
-      await mutate(() => api.updateScore(token, slug, update));
+      await mutate(() => sendOnce(update, (u) => api.updateScore(token, slug, u)));
       setAmount(null);
       setNote('');
       setSetDirty(false);

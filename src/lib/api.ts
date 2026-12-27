@@ -72,9 +72,11 @@ export interface LoginResult {
   scope: 'platform' | 'editor';
 }
 
-export type ScoreUpdate =
-  | { mode: 'add'; amount: number; note?: string }
-  | { mode: 'set'; score: number; expectedScore?: number; note?: string; target?: number };
+/** `requestId` makes re-sending safe: the server records each id only once. */
+export type ScoreUpdate = { requestId?: string; note?: string } & (
+  | { mode: 'add'; amount: number }
+  | { mode: 'set'; score: number; expectedScore?: number; target?: number }
+);
 
 export interface SaveGoalInput {
   originalSlug: string | null;

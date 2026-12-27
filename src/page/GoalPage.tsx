@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Camera, Eye, Film, Loader2, Moon, Settings, Sun, WifiOff } from 'lucide-react';
 import type { ColorMode, GoalConfig, Lang } from '../goal/types';
+import { vizLabelFor } from '../goal/labels';
 import { assetUrl, ensureFont, logoFor, paletteFor, themeStyle } from '../goal/theme';
 import Credit, { PosterCredit } from '../components/Credit';
 import { dirOf, fillTemplate, formatNumber, formatPercent } from '../lib/format';
@@ -249,7 +250,7 @@ export default function GoalPage({
           className={`anim-fade-in relative w-full flex items-center justify-center min-h-[min(60vw,320px)] transition-transform duration-500 ${showCelebration ? 'scale-[0.94]' : ''}`}
         >
           <Suspense fallback={<div className="w-12 h-12 border-4 border-primary/25 border-t-primary-light rounded-full animate-spin" />}>
-            <Viz score={score} target={safeTarget} ratio={ratio} lang={lang} config={config} label={fill(texts.vizLabel)} />
+            <Viz score={score} target={safeTarget} ratio={ratio} lang={lang} config={config} label={fill(vizLabelFor(config, lang))} />
           </Suspense>
         </div>
 

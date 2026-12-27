@@ -17,6 +17,7 @@
  * Editor (own goal) or platform
  *   POST {"action":"update","goal","mode":"add","amount":int,"note"?}      atomic +/- change
  *   POST {"action":"update","goal","mode":"set","score":int,"expectedScore"?:int,"note"?}
+ *        both accept "requestId": a repeated id is recorded only once (safe retries)
  *        expectedScore → 409 score_changed if someone else changed it meanwhile
  *        ("target" is accepted from the platform only)
  *   POST {"action":"history","goal"}            -> {entries:[…], undoableId}
@@ -47,7 +48,7 @@ const LOCKOUT_SECONDS = 900;
 const MAX_CONFIG_BYTES = 200000;
 const MAX_NOTE_CHARS = 200;
 const HISTORY_LIMIT = 30;
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const SLUG_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/';
 const UPLOAD_DIR = 'uploads';
 const CONTACT_TYPES = ['website', 'email', 'phone', 'whatsapp', 'telegram', 'instagram', 'linkedin', 'link'];
@@ -248,6 +249,16 @@ function ensure_schema($conn)
         }
         $conn->query('UPDATE goals SET score_updated_at = updated_at WHERE score_updated_at IS NULL');
     }
+    if ($version < 3) {
+        // Lets a client safely re-send an update whose response got lost.
+        try {
+            $conn->query('ALTER TABLE score_log ADD COLUMN request_id VARCHAR(64) NULL, ADD UNIQUE KEY slug_request (slug, request_id)');
+        } catch (mysqli_sql_exception $e) {
+            if ($e->getCode() !== 1060) { // column exists: a parallel request migrated first
+                throw $e;
+            }
+        }
+    }
     set_setting($conn, 'schema_version', (string)SCHEMA_VERSION);
 }
 
@@ -363,10 +374,10 @@ function studio_goal($row)
     return $goal;
 }
 
-function log_score($conn, $slug, $kind, $old, $new, $actor, $note)
+function log_score($conn, $slug, $kind, $old, $new, $actor, $note, $requestId = null)
 {
-    $stmt = $conn->prepare('INSERT INTO score_log (slug, kind, old_score, new_score, actor, note) VALUES (?, ?, ?, ?, ?, ?)');
-    $stmt->bind_param('ssiiss', $slug, $kind, $old, $new, $actor, $note);
+    $stmt = $conn->prepare('INSERT INTO score_log (slug, kind, old_score, new_score, actor, note, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    $stmt->bind_param('ssiisss', $slug, $kind, $old, $new, $actor, $note, $requestId);
     $stmt->execute();
     return $conn->insert_id;
 }
@@ -473,20 +484,42 @@ function throttle_file()
     return sys_get_temp_dir() . '/kiyan_login_' . hash('sha256', $ip);
 }
 
-function throttle_state()
+/** Reads and rewrites this IP's failure count under a lock, so parallel logins can't slip past it. */
+function throttle_change($change)
 {
-    $state = ['count' => 0, 'since' => time()];
-    $file = throttle_file();
-    if (is_file($file)) {
-        $data = json_decode((string)@file_get_contents($file), true);
-        if (is_array($data) && isset($data['count'], $data['since'])) {
-            $state = $data;
-        }
+    $handle = @fopen(throttle_file(), 'c+');
+    if (!$handle || !flock($handle, LOCK_EX)) {
+        error_log('goal api: login throttle unavailable');
+        return $change(0)[1];
     }
-    if (time() - (int)$state['since'] > LOCKOUT_SECONDS) {
-        $state = ['count' => 0, 'since' => time()];
-    }
-    return $state;
+    $data = json_decode((string)stream_get_contents($handle), true);
+    $fresh = is_array($data) && isset($data['count'], $data['since']) && time() - (int)$data['since'] <= LOCKOUT_SECONDS;
+    list($count, $result) = $change($fresh ? (int)$data['count'] : 0);
+    rewind($handle);
+    ftruncate($handle, 0);
+    fwrite($handle, json_encode(['count' => $count, 'since' => $fresh && $count > 0 ? (int)$data['since'] : time()]));
+    fclose($handle); // also releases the lock
+    return $result;
+}
+
+/** Counts the attempt as failed BEFORE the password is checked. False = locked out. */
+function throttle_reserve()
+{
+    return throttle_change(function ($count) {
+        return $count >= MAX_FAILED_LOGINS ? [$count, false] : [$count + 1, true];
+    });
+}
+
+/**
+ * After a correct password: take back this attempt. Only the platform password
+ * clears earlier failures — otherwise an editor could reset the count between
+ * guesses at the platform password.
+ */
+function throttle_release($clearAll)
+{
+    throttle_change(function ($count) use ($clearAll) {
+        return [$clearAll ? 0 : max(0, $count - 1), true];
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -604,8 +637,7 @@ try {
 
     switch ($action) {
         case 'login':
-            $state = throttle_state();
-            if ($state['count'] >= MAX_FAILED_LOGINS) {
+            if (!throttle_reserve()) {
                 fail(429, 'too_many_attempts');
             }
             $password = isset($data['password']) ? $data['password'] : '';
@@ -623,12 +655,10 @@ try {
                 }
             }
             if ($scope === null) {
-                $state['count']++;
-                @file_put_contents(throttle_file(), json_encode($state), LOCK_EX);
                 sleep(1);
                 fail(401, 'invalid_password');
             }
-            @unlink(throttle_file());
+            throttle_release($scope === 'platform');
             list($token, $exp) = issue_token($config, $scope, $marker, $ttl);
             respond(200, ['token' => $token, 'expiresAt' => $exp, 'scope' => $scope === 'platform' ? 'platform' : 'editor']);
 
@@ -642,6 +672,11 @@ try {
             $note = read_note($data);
             $mode = isset($data['mode']) ? $data['mode'] : 'set';
 
+            $requestId = isset($data['requestId']) ? $data['requestId'] : null;
+            if ($requestId !== null && (!is_string($requestId) || !preg_match('/^[A-Za-z0-9-]{8,64}$/D', $requestId))) {
+                fail(400, 'invalid_request');
+            }
+
             if (array_key_exists('target', $data) && $role !== 'platform') {
                 fail(403, 'forbidden'); // only the studio may move the goalposts
             }
@@ -650,6 +685,18 @@ try {
             $goal = db_goal($conn, $slug, true);
             $old = (int)$goal['score'];
             $target = (int)$goal['target'];
+
+            // Already recorded (the first response was lost): answer as if it just succeeded.
+            if ($requestId !== null) {
+                $stmt = $conn->prepare('SELECT id FROM score_log WHERE slug = ? AND request_id = ?');
+                $stmt->bind_param('ss', $slug, $requestId);
+                $stmt->execute();
+                $done = $stmt->get_result()->fetch_assoc();
+                if ($done) {
+                    $conn->commit();
+                    respond(200, public_goal($goal) + ['entryId' => (int)$done['id']]);
+                }
+            }
 
             if (array_key_exists('target', $data)) {
                 $target = read_int($data['target'], 1, MAX_VALUE);
@@ -699,7 +746,7 @@ try {
             $entryId = null;
             if ($new !== $old) {
                 set_score($conn, $slug, $new);
-                $entryId = log_score($conn, $slug, $kind, $old, $new, $role, $note);
+                $entryId = log_score($conn, $slug, $kind, $old, $new, $role, $note, $requestId);
             }
             $conn->commit();
             respond(200, public_goal(db_goal($conn, $slug)) + ['entryId' => $entryId]);

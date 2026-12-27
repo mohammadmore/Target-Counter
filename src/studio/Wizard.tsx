@@ -87,7 +87,8 @@ const draftPreviewUrl = (slug: string, token: string) => `${goalUrl(slug)}&draft
 
 export default function Wizard({ token, slug, onUnauthorized }: { token: string; slug: string | null; onUnauthorized: () => void }) {
   const [draft, setDraftState] = useState<Draft | null>(() => (slug ? null : newDraft()));
-  const [serverPrint, setServerPrint] = useState<string | null>(() => (slug ? null : fingerprint(newDraft())));
+  // Same object for both: every newDraft() has its own random slug, which would look like a change.
+  const [serverPrint, setServerPrint] = useState<string | null>(() => draft && fingerprint(draft));
   const [restoreCandidate, setRestoreCandidate] = useState<Autosave | null>(null);
   const [loadError, setLoadError] = useState('');
   const [step, setStep] = useState(0);
@@ -108,7 +109,9 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
   useEffect(() => {
     if (!slug) {
       const saved = readAutosave(null);
-      if (saved) setRestoreCandidate(saved);
+      // Earlier versions autosaved untouched new pages; there is nothing to restore in those.
+      if (saved && fingerprint({ ...saved.draft, slug: '' }) === fingerprint({ ...newDraft(), slug: '' })) clearAutosave(null);
+      else if (saved) setRestoreCandidate(saved);
       return;
     }
     let cancelled = false;

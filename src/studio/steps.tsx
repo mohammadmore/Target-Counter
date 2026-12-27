@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { AlertTriangle, Check, Copy, Info, RotateCcw, Wand2 } from 'lucide-react';
 import type { ColorMode, GoalConfig, GoalTexts, Lang, VizType } from '../goal/types';
 import { DEFAULT_TEXTS, FONTS, LANG_NAMES, PALETTES, PALETTE_FIELDS, TEXT_FIELDS } from '../goal/presets';
+import { vizLabelFor } from '../goal/labels';
 import { BUILTIN_BACKGROUNDS, assetUrl, loadFontById, resolveMode, themeStyle } from '../goal/theme';
 import { LANGS, dirOf, formatNumber } from '../lib/format';
 import { contrastIssues, deriveCounterpart, fixContrast, paletteLabel, untranslatedFields } from '../goal/quality';
@@ -168,7 +169,7 @@ export function StyleStep({ draft, patch, previewMode }: StepProps) {
                 <div className="absolute inset-0 bg-glow opacity-80" />
                 <div className="absolute left-1/2 top-1/2 w-[380px]" style={{ transform: 'translate(-50%, -50%) scale(0.46)' }}>
                   <Suspense fallback={null}>
-                    <Viz compact score={sampleTarget * 0.62} target={sampleTarget} ratio={0.62} lang={lang} config={config} label={config.texts[lang].vizLabel} />
+                    <Viz compact score={sampleTarget * 0.62} target={sampleTarget} ratio={0.62} lang={lang} config={config} label={vizLabelFor(config, lang, v.id)} />
                   </Suspense>
                 </div>
               </div>
@@ -502,7 +503,7 @@ export function TextsStep({ draft, patch, lang, setLang }: StepProps & { lang: L
       <Section title={`متن‌های ${LANG_NAMES[activeLang]}`}>
         <div className="space-y-3" dir={dirOf(activeLang)}>
           {TEXT_FIELDS.map((f) => (
-            <Field key={f.key} label={missing.includes(f.key) ? `${f.label} — ⚠ ترجمه نشده` : f.label} hint={f.hint}>
+            <Field key={f.key} label={missing.includes(f.key) ? `${f.label} — ⚠ ترجمه نشده` : f.label} hint={f.key === 'vizLabel' && vizLabelFor(config, activeLang) !== texts.vizLabel ? `در این سبک به‌صورت «${vizLabelFor(config, activeLang)}» نمایش داده می‌شود، مگر متن دیگری بنویسید.` : f.hint}>
               {f.multiline ? (
                 <textarea rows={3} className={inputClass} value={texts[f.key]} onChange={(e) => set(f.key, e.target.value)} />
               ) : (
