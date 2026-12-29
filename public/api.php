@@ -35,6 +35,7 @@
  * Secrets live in kiyan-config.php (see server/kiyan-config.example.php).
  */
 
+ini_set('display_errors', '0'); // a PHP warning in the output would break the JSON
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');

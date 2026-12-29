@@ -80,7 +80,13 @@ bun run build      # typecheck + خروجی در dist/
 
 ## نصب روی cPanel
 
-1. `bun run build` و محتوای `dist/` (شامل `api.php` و `.htaccess`) را در پوشه‌ی سایت آپلود کنید.
+**روش ساده (بدون ویرایش کد):** `bun run package` فایل `release/target-counter.zip` را می‌سازد. آن را در پوشه‌ی سایت Extract کنید و
+`https://دامنه/install.php` را باز کنید. نصب‌کننده هاست و دیتابیس را بررسی می‌کند، `kiyan-config.php` را می‌سازد، قوانین را به `.htaccess` موجود
+اضافه می‌کند و خودش را پاک می‌کند. برای به‌روزرسانی، ZIP جدید را روی همان پوشه Extract و `install.php` و `htaccess.txt` را پاک کنید.
+
+**روش دستی** (مثلاً وقتی دیتابیس روی سرور دیگری است):
+
+1. `bun run build` و محتوای `dist/` (شامل `api.php` و `.htaccess`، بدون `install.php`) را در پوشه‌ی سایت آپلود کنید.
 2. `server/kiyan-config.example.php` را به نام `kiyan-config.php` کپی کنید، مقادیر را پر کنید و آن را
    **یک پوشه بالاتر از** پوشه‌ی سایت قرار دهید (مثلاً `/home/<user>/kiyan-config.php`).
 3. جدول‌ها در اولین درخواست خودکار ساخته و در به‌روزرسانی‌های بعدی خودکار مهاجرت داده می‌شوند (نسخه‌ی طرح در جدول `settings`). اگر نسخه‌ی قبلی (جدول `kiyan_score`) نصب بوده،
