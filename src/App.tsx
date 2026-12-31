@@ -1,221 +1,168 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { readGoalCache, useGoal, writeGoalCache } from './hooks/useGoal';
+import { normalizeConfig } from './goal/normalize';
+import { createDefaultConfig } from './goal/presets';
+import { paletteFor, resolveMode, themeStyle } from './goal/theme';
+import type { ColorMode, GoalConfig } from './goal/types';
+import { GOAL_MODE_KEY, useColorMode } from './lib/colorMode';
+import { setPlatformProfile } from './lib/platform';
+import Credit from './components/Credit';
+import { isLang, type Lang } from './lib/format';
+import { canEditOnThisDevice } from './lib/api';
+import { absoluteUrl, goalUrl, hrefFor, navigate, useRoute } from './router';
+import GoalPage from './page/GoalPage';
+import { CHROME } from './page/chrome';
+import PreviewHost from './page/PreviewHost';
 
-import { useState, useEffect, useRef } from 'react';
-import Background from './components/Background';
-import MainView from './components/MainView';
-import AdminView from './components/AdminView';
-import { useScore } from './hooks/useScore';
-import { Settings, Camera, Film, Globe } from 'lucide-react';
-import { toPng } from 'html-to-image';
-import { AnimatePresence, motion } from 'motion/react';
+// Only admins and team editors need these — keep them out of the viewer bundle.
+const Studio = lazy(() => import('./studio/Studio'));
+const ScoreEditor = lazy(() => import('./editor/ScoreEditor'));
 
-type Lang = 'fa' | 'ar';
+/** The goal's own look while it loads: remembered from the last visit, else the default palette. */
+function fallbackConfig(slug: string | null): GoalConfig {
+  const cached = readGoalCache(slug);
+  return cached ? normalizeConfig(cached.config) : createDefaultConfig();
+}
 
-export default function App() {
-  const { score, setScore, target, loading } = useScore();
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [replayKey, setReplayKey] = useState(0);
-  const [isCapturing, setIsCapturing] = useState(false);
-  const [showShutter, setShowShutter] = useState(false);
-  const [shutterMsg, setShutterMsg] = useState('');
-  const [posterUrl, setPosterUrl] = useState<string | null>(null);
-  
-  const [lang, setLang] = useState<Lang>('fa');
-  const appRef = useRef<HTMLDivElement>(null);
-  const animationStartTime = useRef(Date.now());
-
-  useEffect(() => {
-    // Read initial lang from URL query param
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('lang') === 'ar') {
-      setLang('ar');
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!loading) {
-      animationStartTime.current = Date.now();
-    }
-  }, [loading]);
-
-  const toggleLang = () => {
-    const newLang = lang === 'fa' ? 'ar' : 'fa';
-    setLang(newLang);
-    const url = new URL(window.location.href);
-    url.searchParams.set('lang', newLang);
-    window.history.replaceState(null, '', url.toString());
-  };
-
-  const handleCapture = async () => {
-    if (!appRef.current) return;
-    try {
-      setIsCapturing(true);
-      // Wait for UI to hide buttons before capturing
-      await new Promise(resolve => setTimeout(resolve, 150));
-      
-      const timeElapsed = Date.now() - animationStartTime.current;
-      if (timeElapsed < 2000) {
-        await new Promise(resolve => setTimeout(resolve, 2000 - timeElapsed));
-      }
-      
-      const dataUrl = await toPng(appRef.current, {
-        cacheBust: true,
-        pixelRatio: 3, // High quality for poster
-        backgroundColor: '#060605'
-      });
-      
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes("Mac") && "ontouchend" in document);
-      
-      if (isIOS) {
-        setPosterUrl(dataUrl);
-      } else {
-        const link = document.createElement('a');
-        link.download = 'kianteam-vision.png';
-        link.href = dataUrl;
-        link.click();
-        setShowShutter(true);
-        setShutterMsg(lang === 'fa' ? 'تصویر با موفقیت ذخیره شد' : 'تم حفظ الصورة بنجاح');
-        setTimeout(() => setShowShutter(false), 2500);
-      }
-
-    } catch (err) {
-      console.error('Failed to capture poster:', err);
-    } finally {
-      setIsCapturing(false);
-    }
-  };
-
-  const handleReplay = () => {
-    setReplayKey(prev => prev + 1);
-    animationStartTime.current = Date.now();
-  };
-
+function Spinner({ config, mode, message }: { config: GoalConfig; mode: ColorMode; message?: string }) {
   return (
-    <div ref={appRef} className="relative min-h-[100dvh] text-pearl bg-bg-main font-vazirmatn overflow-x-hidden selection:bg-gold-1/30 selection:text-gold-2" dir="rtl">
-      <Background />
-      
-      <AnimatePresence mode="wait">
-        {loading ? (
-          <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-40 min-h-[100dvh] flex items-center justify-center">
-            <div className="w-12 h-12 border-4 border-gold-1/30 border-t-gold-2 rounded-full animate-spin"></div>
-          </motion.div>
-        ) : isAdmin ? (
-          <motion.div key="admin" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.3 }} className="relative z-40 w-full">
-            <AdminView 
-              score={score} 
-              setScore={setScore} 
-              target={target} 
-              onBack={() => setIsAdmin(false)} 
-            />
-          </motion.div>
-        ) : (
-          <motion.div key={`main-${replayKey}`} initial={{ opacity: 0, scale: 1.02 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 1.02 }} transition={{ duration: 0.4 }} className="relative z-40 w-full">
-            <MainView score={score} target={target} lang={lang} />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showShutter && (
-          <motion.div 
-            initial={{ opacity: 0 }} 
-            animate={{ opacity: [1, 0] }} 
-            transition={{ duration: 0.5, ease: "easeOut" }} 
-            className="fixed inset-0 z-[100] bg-white pointer-events-none"
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {showShutter && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="fixed top-[40px] left-1/2 -translate-x-1/2 z-[101] bg-black/80 border border-gold-1/30 text-gold-2 px-6 py-3 rounded-full font-medium backdrop-blur-md shadow-lg pointer-events-none whitespace-nowrap"
-          >
-            {shutterMsg}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {!isAdmin && !isCapturing && !loading && (
-        <div className="fixed bottom-[18px] left-[18px] z-50 flex gap-3">
-          <button 
-            onClick={() => setIsAdmin(true)} 
-            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm border border-gold-1/20 flex items-center justify-center text-gold-2/50 hover:text-gold-2 hover:bg-gold-1/10 transition-all hover:scale-110"
-            title={lang === 'fa' ? "ورود مدیر" : "دخول المسؤول"}
-            aria-label="Admin"
-          >
-            <Settings size={18} strokeWidth={1.5} />
-          </button>
-          
-          <button 
-            onClick={toggleLang}
-            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm border border-gold-1/20 flex items-center justify-center text-gold-2/50 hover:text-gold-2 hover:bg-gold-1/10 transition-all hover:scale-110 font-bold text-[0.8rem]"
-            title={lang === 'fa' ? "تغییر زبان به عربی" : "تغيير اللغة إلى الفارسية"}
-            aria-label="Toggle Language"
-          >
-            {lang === 'fa' ? 'AR' : 'FA'}
-          </button>
-          
-          <button 
-            onClick={handleReplay}
-            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm border border-gold-1/20 flex items-center justify-center text-gold-2/50 hover:text-gold-2 hover:bg-gold-1/10 transition-all hover:scale-110"
-            title={lang === 'fa' ? "پخش مجدد انیمیشن" : "إعادة تشغيل الحركة"}
-            aria-label="Replay"
-          >
-            <Film size={18} strokeWidth={1.5} />
-          </button>
-
-          <button 
-            onClick={handleCapture}
-            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm border border-gold-1/20 flex items-center justify-center text-gold-2/50 hover:text-gold-2 hover:bg-gold-1/10 transition-all hover:scale-110"
-            title={lang === 'fa' ? "دانلود پوستر با کیفیت" : "تحميل ملصق عالي الجودة"}
-            aria-label="Download Poster"
-          >
-            <Camera size={18} strokeWidth={1.5} />
-          </button>
-        </div>
-      )}
-
-      <AnimatePresence>
-        {posterUrl && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center justify-center p-4 backdrop-blur-sm"
-          >
-            <div className="relative max-w-sm w-full bg-bg-soft border border-gold-1/30 rounded-2xl p-4 flex flex-col items-center gap-4">
-              <button 
-                onClick={() => setPosterUrl(null)}
-                className="absolute top-2 right-3 text-gold-2/60 hover:text-gold-2 text-2xl"
-              >
-                &times;
-              </button>
-              <h3 className="text-gold-2 font-bold text-lg mt-2 text-center">
-                {lang === 'fa' ? 'پوستر شما آماده است' : 'الملصق الخاص بك جاهز'}
-              </h3>
-              <p className="text-pearl/70 text-sm text-center">
-                {lang === 'fa' 
-                  ? 'روی تصویر زیر نگه دارید (Long Press) و گزینه Save Image را بزنید تا در گالری ذخیره شود.'
-                  : 'اضغط باستمرار على الصورة أدناه وحدد حفظ الصورة لحفظها.'}
-              </p>
-              <img src={posterUrl} alt="Poster" className="w-full rounded-lg border border-gold-1/20 shadow-[0_0_15px_rgba(212,175,55,0.2)]" />
-              <button 
-                onClick={() => setPosterUrl(null)}
-                className="w-full py-2.5 mt-2 rounded-xl bg-gold-2 text-bg-main font-bold hover:bg-gold-1 transition-colors"
-              >
-                {lang === 'fa' ? 'بستن' : 'إغلاق'}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <div
+      style={themeStyle(config, mode)}
+      className="min-h-[100dvh] flex flex-col gap-4 items-center justify-center bg-bg text-text-muted font-goal"
+      role="status"
+      aria-label={message ?? 'Loading'}
+    >
+      <div className="w-10 h-10 border-[3px] border-primary/20 border-t-primary-light rounded-full animate-spin" />
+      {message && <p className="text-sm px-6 text-center">{message}</p>}
     </div>
   );
 }
 
+function Notice({ config, mode, title, hint, action }: { config: GoalConfig; mode: ColorMode; title: string; hint?: string; action?: { href: string; label: string } }) {
+  return (
+    <div style={themeStyle(config, mode)} dir="rtl" className="relative min-h-[100dvh] bg-bg text-text font-goal overflow-hidden">
+      <div className="absolute inset-0 bg-glow pointer-events-none" />
+      <div className="relative min-h-[100dvh] flex flex-col gap-3 items-center justify-center px-6 text-center">
+        <p className="text-lg font-bold text-primary-light">{title}</p>
+        {hint && <p className="text-sm text-text-muted max-w-md leading-relaxed">{hint}</p>}
+        {action && (
+          <a href={action.href} className="mt-2 px-5 py-2 rounded-full border border-primary/50 text-primary-light hover:bg-primary/10">
+            {action.label}
+          </a>
+        )}
+      </div>
+      <Credit mode={mode} tone="goal" />
+    </div>
+  );
+}
+
+function GoalRoute({ slug, edit, tv }: { slug: string | null; edit: boolean; tv: boolean }) {
+  const draftToken = useMemo(() => new URLSearchParams(window.location.search).get('draft'), []);
+  const { goal, status, connectionError, mutate, refresh } = useGoal(slug, draftToken);
+  // Re-normalize only when the stored config actually changes (not on every score poll).
+  const configKey = goal ? JSON.stringify(goal.config) : null;
+  const config = useMemo(() => (configKey === null ? null : normalizeConfig(JSON.parse(configKey))), [configKey]);
+  const [preferredMode, setPreferredMode] = useColorMode(GOAL_MODE_KEY);
+  const [langOverride, setLangOverride] = useState<Lang | null>(() => {
+    const q = new URLSearchParams(window.location.search).get('lang');
+    return isLang(q) ? q : null;
+  });
+
+  // Renamed goals: show the current address in the URL bar.
+  useEffect(() => {
+    if (!goal || !slug || goal.slug === slug) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('g', goal.slug);
+    window.history.replaceState(null, '', url.toString());
+  }, [goal, slug]);
+
+  const fallback = config ?? fallbackConfig(slug);
+  const mode = resolveMode(fallback, preferredMode);
+
+  // Remember this page (and its colours) for an instant, flash-free next visit.
+  useEffect(() => {
+    if (!goal || !config || goal.isDraft) return;
+    const p = paletteFor(config, mode);
+    writeGoalCache(slug, goal, p.bg, p.primaryLight);
+  }, [goal, config, slug, mode]);
+
+  // Every goal response carries the studio profile used by the credit.
+  useEffect(() => setPlatformProfile(goal?.platform), [goal?.platform]);
+
+  const fa = CHROME.fa;
+  if (status === 'not_found') {
+    return <Notice config={fallback} mode={mode} title={slug ? fa.notFound : fa.noGoals} action={{ href: hrefFor({ kind: 'studio' }), label: fa.openStudio }} />;
+  }
+  if (status === 'not_configured') {
+    return <Notice config={fallback} mode={mode} title={fa.notConfigured} hint={fa.notConfiguredHint} />;
+  }
+  if (!goal || !config) {
+    return <Spinner config={fallback} mode={mode} message={status === 'error' ? fa.connectionLost : undefined} />;
+  }
+
+  const lang = langOverride && config.languages.includes(langOverride) ? langOverride : config.defaultLang;
+  const goalRoute = { kind: 'goal' as const, slug: goal.slug };
+
+  if (edit) {
+    return (
+      <Suspense fallback={<Spinner config={config} mode={mode} />}>
+        <ScoreEditor
+          goal={goal}
+          config={config}
+          lang={lang}
+          colorMode={mode}
+          mutate={mutate}
+          refresh={refresh}
+          onBack={() => navigate({ ...goalRoute, edit: false })}
+        />
+      </Suspense>
+    );
+  }
+
+  const showEditor = !goal.isDraft && (config.features.editorButton || canEditOnThisDevice(goal.slug));
+
+  return (
+    <GoalPage
+      config={config}
+      score={goal.score}
+      target={goal.target}
+      lang={lang}
+      mode={mode}
+      onModeChange={config.theme.mode === 'both' ? setPreferredMode : undefined}
+      connectionError={connectionError}
+      scoreUpdatedAt={goal.scoreUpdatedAt}
+      isDraft={goal.isDraft}
+      teamScores={goal.teams}
+      trend={goal.trend}
+      milestoneKey={goal.isDraft ? undefined : `goal_milestone_${goal.slug}`}
+      tv={tv}
+      onExitTv={() => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+        navigate({ ...goalRoute, edit: false });
+      }}
+      share={goal.isDraft ? undefined : { url: goalUrl(goal.slug), tvUrl: absoluteUrl({ ...goalRoute, edit: false, tv: true }), slug: goal.slug }}
+      review={goal.isDraft && draftToken ? { goal: goal.slug, draft: draftToken, revision: goal.revision ?? 0 } : undefined}
+      onLangChange={(next) => {
+        setLangOverride(next);
+        const url = new URL(window.location.href);
+        url.searchParams.set('lang', next);
+        window.history.replaceState(null, '', url.toString());
+      }}
+      onOpenEditor={showEditor ? () => navigate({ ...goalRoute, edit: true }) : undefined}
+    />
+  );
+}
+
+export default function App() {
+  const route = useRoute();
+
+  if (route.kind === 'preview') return <PreviewHost />;
+  if (route.kind === 'goal') {
+    return <GoalRoute key={`${route.slug}`} slug={route.slug} edit={route.edit} tv={!!route.tv} />;
+  }
+  return (
+    <Suspense fallback={<div className="min-h-[100dvh]" />}>
+      <Studio route={route} />
+    </Suspense>
+  );
+}

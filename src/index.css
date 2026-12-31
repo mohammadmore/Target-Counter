@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: 'Vazirmatn';
-  src: url('/fonts/Vazirmatn-Regular.woff2') format('woff2');
+  src: url('./assets/fonts/Vazirmatn-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -10,24 +10,42 @@
 
 @font-face {
   font-family: 'Vazirmatn';
-  src: url('/fonts/Vazirmatn-Bold.woff2') format('woff2');
+  src: url('./assets/fonts/Vazirmatn-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 
 @theme {
-  --color-bg-main: #060605;
-  --color-bg-soft: #0c0b09;
-  --color-gold-1: #d4af37;
-  --color-gold-2: #f6dd8e;
-  --color-gold-3: #8a6c1f;
-  --color-pearl: #f3efe4;
-  --color-pearl-dim: rgba(243, 239, 228, 0.55);
-  --color-ring-track: #17150f;
-  --color-err: #c98a7a;
-  
-  --font-vazirmatn: 'Vazirmatn', 'Tahoma', sans-serif;
+  /* Goal page tokens — overridden per goal via inline CSS variables (see goal/theme.ts) */
+  --color-bg: #060605;
+  --color-surface: #0c0b09;
+  --color-primary: #d4af37;
+  --color-primary-light: #f6dd8e;
+  --color-primary-dark: #8a6c1f;
+  --color-text: #f3efe4;
+  --color-text-muted: #a29d92;
+  --color-track: #17150f;
+  --color-danger: #fb7185;
+
+  /* Studio tokens (dark defaults; light values under .studio-shell[data-mode=light]) */
+  --color-st-fg: #f5f3ff;
+  --color-st-muted: #c7c0ec;
+  --color-st-fill: #ffffff;
+  --color-st-line: #ffffff;
+  --color-st-accent: #f0abfc;
+  --color-st-warn: #fde68a;
+  --color-st-info: #bae6fd;
+  --color-st-ok: #a7f3d0;
+  --color-st-danger: #fda4af;
+
+  --font-goal: 'Vazirmatn', Tahoma, sans-serif;
+  --font-vazirmatn: 'Vazirmatn', Tahoma, sans-serif;
+  --radius-goal: 24px;
+}
+
+:root {
+  --shade: 0.6;
 }
 
 @layer utilities {
@@ -40,20 +58,39 @@
 }
 
 @layer components {
-  .bg-fallback {
+  .bg-glow {
     background:
-      radial-gradient(ellipse 60% 45% at 50% 30%, rgba(212,175,55,.14), transparent 60%),
-      radial-gradient(ellipse 70% 50% at 50% 100%, rgba(138,108,31,.10), transparent 65%),
-      var(--color-bg-main);
+      radial-gradient(ellipse 60% 45% at 50% 30%, color-mix(in srgb, var(--color-primary) 16%, transparent), transparent 60%),
+      radial-gradient(ellipse 70% 50% at 50% 100%, color-mix(in srgb, var(--color-primary-dark) 14%, transparent), transparent 65%),
+      var(--color-bg);
     animation: bgPulse 12s ease-in-out infinite;
   }
 
+  .bg-diagonal {
+    background: linear-gradient(145deg, var(--color-bg) 0%, color-mix(in srgb, var(--color-primary-dark) 45%, var(--color-bg)) 55%, var(--color-bg) 100%);
+  }
+
   .particle {
-    background: radial-gradient(circle, var(--color-gold-2) 0%, var(--color-gold-1) 45%, transparent 72%);
-    box-shadow: 0 0 6px rgba(212,175,55,.65);
+    background: radial-gradient(circle, var(--color-primary-light) 0%, var(--color-primary) 45%, transparent 72%);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--color-primary) 65%, transparent);
     animation-name: floatUp;
     animation-timing-function: ease-in;
     animation-iteration-count: infinite;
+  }
+
+  .goal-card {
+    background: color-mix(in srgb, var(--color-surface) 85%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+    border-radius: var(--radius-goal);
+    box-shadow: 0 0 40px color-mix(in srgb, var(--color-primary) 8%, transparent);
+    backdrop-filter: blur(16px);
+  }
+
+  .text-gradient {
+    background-image: linear-gradient(to bottom, var(--color-primary-light), var(--color-primary), var(--color-primary-dark));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
 }
 
@@ -71,5 +108,215 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .particle, .bg-fallback { animation: none !important; }
+  .particle, .bg-glow { animation: none !important; }
+  .viz-anim { transition: none !important; }
+}
+@keyframes waveShift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* Lightweight entrance animations (no JS animation library on the public page) */
+@keyframes fadeIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes shutter { from { opacity: 1; } to { opacity: 0; } }
+.anim-fade-in { animation: fadeIn 0.45s ease-out both; }
+.anim-fade-up { animation: fadeUp 0.6s ease-out both; }
+.anim-shutter { animation: shutter 0.5s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade-in, .anim-fade-up, .anim-shutter { animation: none; }
+}
+
+/* ===========================================================================
+   Studio (admin + wizard): glassmorphism on a violet / blue / pink aurora.
+   Goal pages and the score editor never use these — they follow each goal's
+   own palette via the --color-* tokens above.
+   =========================================================================== */
+@layer components {
+  .studio-shell {
+    position: relative;
+    isolation: isolate;
+    color: #f5f3ff;
+    background: #0a0718;
+    color-scheme: dark;
+  }
+
+  /* Slowly drifting colour blobs behind everything */
+  .studio-aurora {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .studio-aurora span {
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(90px);
+    opacity: 0.55;
+    animation: auroraDrift 26s ease-in-out infinite alternate;
+  }
+  .studio-aurora span:nth-child(1) { width: 46vmax; height: 46vmax; top: -14vmax; inset-inline-start: -10vmax; background: #7c3aed; }
+  .studio-aurora span:nth-child(2) { width: 40vmax; height: 40vmax; top: 6vmax; inset-inline-end: -12vmax; background: #ec4899; animation-delay: -8s; opacity: 0.42; }
+  .studio-aurora span:nth-child(3) { width: 50vmax; height: 50vmax; bottom: -22vmax; inset-inline-start: 18vmax; background: #2563eb; animation-delay: -16s; opacity: 0.5; }
+  .studio-aurora span:nth-child(4) { width: 26vmax; height: 26vmax; top: 38%; inset-inline-start: 38%; background: #06b6d4; animation-delay: -4s; opacity: 0.22; }
+  .studio-aurora::after {
+    /* fine grain so the gradients don't band */
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.05), transparent 60%);
+  }
+
+  .glass {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04));
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 10px 40px -12px rgba(8, 4, 30, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+  }
+  .glass-soft {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .glass-strong {
+    background: linear-gradient(140deg, rgba(49, 27, 92, 0.78), rgba(23, 18, 54, 0.72));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(28px) saturate(160%);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+  }
+
+  .aurora-gradient {
+    background-image: linear-gradient(115deg, #6366f1 0%, #a855f7 45%, #ec4899 100%);
+  }
+  .btn-aurora {
+    background-image: linear-gradient(115deg, #6366f1 0%, #a855f7 40%, #ec4899 75%, #6366f1 100%);
+    background-size: 220% 100%;
+    background-position: 0% 0%;
+    color: #fff;
+    box-shadow: 0 8px 24px -8px rgba(168, 85, 247, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    transition: background-position 0.5s ease, box-shadow 0.3s ease, opacity 0.2s;
+  }
+  .btn-aurora:hover:not(:disabled) {
+    background-position: 100% 0%;
+    box-shadow: 0 10px 30px -6px rgba(236, 72, 153, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  .text-aurora {
+    background-image: linear-gradient(100deg, #93c5fd, #c4b5fd 45%, #f9a8d4);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Selected card / option */
+  .selected-aurora {
+    border-color: transparent !important;
+    box-shadow: 0 0 0 1.5px rgba(192, 132, 252, 0.95), 0 0 28px -4px rgba(168, 85, 247, 0.55);
+  }
+
+  .studio-field {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #fff;
+    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+  }
+  .studio-field::placeholder { color: rgba(237, 233, 254, 0.38); }
+  .studio-field:focus {
+    outline: none;
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(192, 132, 252, 0.8);
+    box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.22);
+  }
+}
+
+@keyframes auroraDrift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(6vmax, 4vmax, 0) scale(1.12); }
+  100% { transform: translate3d(-4vmax, 7vmax, 0) scale(0.95); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-aurora span { animation: none; }
+}
+
+/* ---------------------------------------------------------------------------
+   Studio light mode: same glass system on a pastel aurora
+   --------------------------------------------------------------------------- */
+.studio-shell { --studio-overlay: rgba(10, 7, 24, 0.62); --studio-solid: #17112f; }
+.studio-shell[data-mode='light'] {
+  --color-st-fg: #1e1b4b;
+  --color-st-muted: #575389;
+  --color-st-fill: #312e81;
+  --color-st-line: #4338ca;
+  --color-st-accent: #a21caf;
+  --color-st-warn: #92400e;
+  --color-st-info: #075985;
+  --color-st-ok: #065f46;
+  --color-st-danger: #be123c;
+  --studio-overlay: rgba(237, 233, 254, 0.6);
+  --studio-solid: #ffffff;
+  color: var(--color-st-fg);
+  background: #f3f0ff;
+  color-scheme: light;
+}
+.studio-shell[data-mode='light'] .studio-aurora span { opacity: 0.32; filter: blur(110px); }
+.studio-shell[data-mode='light'] .studio-aurora span:nth-child(1) { background: #a78bfa; }
+.studio-shell[data-mode='light'] .studio-aurora span:nth-child(2) { background: #f9a8d4; opacity: 0.4; }
+.studio-shell[data-mode='light'] .studio-aurora span:nth-child(3) { background: #93c5fd; opacity: 0.45; }
+.studio-shell[data-mode='light'] .studio-aurora span:nth-child(4) { background: #67e8f9; opacity: 0.25; }
+.studio-shell[data-mode='light'] .glass {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.5));
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 40px -14px rgba(76, 29, 149, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+.studio-shell[data-mode='light'] .glass-soft {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(99, 102, 241, 0.14);
+}
+.studio-shell[data-mode='light'] .glass-strong {
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.92), rgba(245, 243, 255, 0.85));
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 30px 80px -24px rgba(76, 29, 149, 0.35), inset 0 1px 0 #fff;
+}
+.studio-shell[data-mode='light'] .studio-field {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: rgba(67, 56, 202, 0.18);
+  color: var(--color-st-fg);
+}
+.studio-shell[data-mode='light'] .studio-field::placeholder { color: rgba(87, 83, 137, 0.6); }
+.studio-shell[data-mode='light'] .studio-field:focus {
+  background: #fff;
+  border-color: rgba(168, 85, 247, 0.7);
+  box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.16);
+}
+.studio-shell[data-mode='light'] .text-aurora {
+  background-image: linear-gradient(100deg, #2563eb, #7c3aed 45%, #db2777);
+}
+.studio-shell[data-mode='light'] .selected-aurora {
+  box-shadow: 0 0 0 1.5px rgba(147, 51, 234, 0.9), 0 0 24px -6px rgba(147, 51, 234, 0.45);
+}
+
+/* Reports are printed (or saved as PDF) in dark text on white paper. */
+@media print {
+  .studio-shell, .studio-shell[data-mode] {
+    --color-st-fg: #111;
+    --color-st-muted: #555;
+    --color-st-line: #000;
+    background: #fff;
+    color: #111;
+    padding: 0 0 70px;
+  }
+  .studio-aurora { display: none; }
+  .studio-shell .glass { background: #fff; border-color: #ddd; box-shadow: none; backdrop-filter: none; break-inside: avoid; }
+  .studio-shell table { break-inside: auto; }
+  .studio-shell[data-mode] .text-aurora { background: none; color: #111; }
 }
