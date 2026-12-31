@@ -4,7 +4,8 @@
  *
  * Asks for the MySQL details and an admin password, tests them, writes
  * kiyan-config.php, merges the shipped rules into .htaccess and then deletes
- * itself. It refuses to run once a config exists. Only a database on this
+ * itself. Once a config exists (an update), it only refreshes the rules and
+ * deletes itself; it never touches the config or the database then. Only a database on this
  * server is accepted, so a stranger who finds the page before the owner does
  * cannot connect the site to a database of their own.
  *
@@ -38,7 +39,7 @@ function requirements()
         array('نسخه‌ی PHP (الان ' . PHP_VERSION . ')', PHP_VERSION_ID >= 70400, 'در cPanel وارد MultiPHP Manager (یا Select PHP Version) شوید و نسخه‌ی 8.1 یا بالاتر را برای این سایت انتخاب کنید.'),
         array('اتصال به MySQL', class_exists('mysqli') && method_exists('mysqli_stmt', 'get_result'), 'در cPanel وارد Select PHP Version و بخش Extensions شوید و nd_mysqli (یا mysqli و mysqlnd) را روشن کنید.'),
         array('اجازه‌ی نوشتن در پوشه‌ی سایت', is_writable(__DIR__), 'از پشتیبانی هاست بخواهید دسترسی پوشه‌ی سایت را روی 755 و مالک آن را کاربر شما بگذارد.'),
-        array('کامل بودن فایل‌ها', is_file(__DIR__ . '/api.php') && is_file(__DIR__ . '/index.html') && is_dir(__DIR__ . '/assets'), 'فایل ZIP را دوباره در همین پوشه Extract کنید.'),
+        array('کامل بودن فایل‌ها', is_file(__DIR__ . '/api.php') && is_file(__DIR__ . '/index.html') && is_file(__DIR__ . '/app/db.php') && is_dir(__DIR__ . '/assets'), 'فایل ZIP را دوباره در همین پوشه Extract کنید.'),
     );
 }
 
@@ -101,11 +102,22 @@ function merge_htaccess()
         return is_file($target); // manual upload: .htaccess came with the files
     }
     $current = is_file($target) ? (string)file_get_contents($target) : '';
-    if (strpos($current, 'kiyan-config') === false) {
-        $block = "# BEGIN goal-platform\n" . trim((string)file_get_contents($source)) . "\n# END goal-platform\n";
-        if (@file_put_contents($target, ($current === '' ? '' : rtrim($current) . "\n\n") . $block, LOCK_EX) === false) {
-            return false;
+    $block = "# BEGIN goal-platform\n" . trim((string)file_get_contents($source)) . "\n# END goal-platform\n";
+    $start = strpos($current, '# BEGIN goal-platform');
+    $end = strpos($current, "# END goal-platform");
+    if ($start !== false && $end !== false && $end > $start) {
+        $after = ltrim(substr($current, $end + strlen('# END goal-platform')), "\r\n");
+        $next = substr($current, 0, $start) . $block . ($after === '' ? '' : "\n" . $after);
+    } elseif (strpos($current, 'kiyan-config') !== false) {
+        $next = $current; // uploaded or edited by hand: leave it alone
+        if (strpos($current, 'index.php') === false) {
+            $next = "DirectoryIndex index.php index.html\n" . $current;
         }
+    } else {
+        $next = ($current === '' ? '' : rtrim($current) . "\n\n") . $block;
+    }
+    if ($next !== $current && @file_put_contents($target, $next, LOCK_EX) === false) {
+        return false;
     }
     @unlink($source);
     return true;
@@ -161,6 +173,10 @@ if (!$installed && $ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+if ($installed && $ready) {
+    $htaccessOk = merge_htaccess();
+    $removed = $htaccessOk && @unlink(__FILE__);
+}
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
     || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https');
 ?>
@@ -205,9 +221,13 @@ button,.go{display:block;width:100%;margin-top:20px;padding:13px;border:0;border
 <?php } elseif ($installed) { ?>
 <section>
 <h2>سایت قبلاً نصب شده است</h2>
-<p>این صفحه دیگر کاری انجام نمی‌دهد. فایل install.php را در File Manager پاک کنید.</p>
+<?php if ($removed) { ?>
+<p>نسخه‌ی تازه آماده است. صفحه‌ها، امتیازها و رمزها دست‌نخورده ماندند.</p>
+<?php } ?>
 <a class="go" href="./">دیدن سایت</a>
 </section>
+<?php foreach ($checks as $c) { if (!$c[1]) { ?><p class="err"><?php echo h($c[0] . ': ' . $c[2]); ?></p><?php } } ?>
+<?php if (!$htaccessOk) { ?><p class="warn">قوانین تازه اضافه نشد. اجازه‌ی نوشتن روی فایل <bdi>.htaccess</bdi> را بررسی و این صفحه را تازه کنید.</p><?php } elseif ($ready && !$removed) { ?><p class="warn">فایل install.php خودکار پاک نشد. آن را در File Manager پاک کنید.</p><?php } ?>
 <?php } else { ?>
 <p>این فرم را یک بار پر کنید. بقیه‌ی کارها خودکار انجام می‌شود.</p>
 <?php if ($error !== '') { ?><p class="err" role="alert"><?php echo h($error); ?></p><?php } ?>

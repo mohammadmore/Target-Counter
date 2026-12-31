@@ -4,12 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0b0c" />
+    <!-- share:start -->
     <title>هدف تیمی</title>
     <meta name="description" content="شمارنده‌ی زنده‌ی پیشرفت تیم به سوی هدف" />
     <meta property="og:title" content="هدف تیمی" />
     <meta property="og:description" content="شمارنده‌ی زنده‌ی پیشرفت تیم به سوی هدف" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <!-- share:end -->
     <style>
       /* Painted before any JS: no white flash, even on slow mobile networks. */
       html, body { margin: 0; background: #0b0b0c; min-height: 100%; }
@@ -29,7 +31,7 @@
       (function () {
         try {
           var q = new URLSearchParams(location.search);
-          if (q.has('studio')) {
+          if (q.has('studio') || q.has('invite')) {
             var sm = localStorage.getItem('studio_color_mode') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
             document.documentElement.className = sm === 'light' ? 'studio-boot studio-boot-light' : 'studio-boot';
             return;

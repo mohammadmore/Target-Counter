@@ -18,6 +18,9 @@
 
 Options -Indexes
 
+# index.php adds each goal's own title and picture to shared links.
+DirectoryIndex index.php index.html
+
 # Build files have content hashes in their names: cache them for a year.
 # index.html and api.php must always be fresh so new releases show up at once.
 <IfModule mod_headers.c>
