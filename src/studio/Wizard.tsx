@@ -1,28 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Copy, ExternalLink, Eye, History, Loader2, Save, Trash2, X } from 'lucide-react';
-import { api, ApiError, messageFor, type StudioGoal } from '../lib/api';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, ExternalLink, Eye, History, Loader2, MessageSquare, Redo2, Save, Trash2, Undo2, X } from 'lucide-react';
+import { api, ApiError, messageFor, type Client, type FeedbackItem, type StudioGoal } from '../lib/api';
 import { formatNumber, type Lang } from '../lib/format';
 import { createDefaultConfig, LANG_NAMES, FONTS, TEXT_FIELDS } from '../goal/presets';
 import { normalizeConfig } from '../goal/normalize';
 import { ensureFont } from '../goal/theme';
 import { contrastIssues, untranslatedSummary } from '../goal/quality';
 import type { ColorMode, GoalConfig } from '../goal/types';
-import { goalUrl, hrefFor, navigate } from '../router';
+import { draftUrl, goalUrl, hrefFor, navigate } from '../router';
+import { formatDay } from '../lib/calendar';
 import { vizById } from '../viz';
 import { DEFAULT_TARGET } from '../config';
 import PreviewFrame from './PreviewFrame';
-import { AppearanceStep, BasicsStep, FeaturesStep, StyleStep, TextsStep, activeModes, validateBasics, type Draft } from './steps';
-import { buttonClass } from './ui';
+import { AppearanceStep, BasicsStep, FeaturesStep, PlanStep, StyleStep, TextsStep, activeModes, validateBasics, type Draft } from './steps';
+import { buttonClass, CopyButton } from './ui';
+import { brandOf } from '../goal/brand';
+import { ConflictDialog, FeedbackDialog, VersionsDialog } from './WizardDialogs';
 import { ModeToggle, useStudioMode } from './mode';
 
 const STEPS = [
   { id: 'basics', title: 'اطلاعات پایه' },
+  { id: 'plan', title: 'مهلت و تیم‌ها' },
   { id: 'style', title: 'سبک نمایش' },
   { id: 'appearance', title: 'ظاهر' },
   { id: 'texts', title: 'متن‌ها' },
   { id: 'features', title: 'امکانات و دسترسی' },
   { id: 'review', title: 'انتشار' },
 ] as const;
+type StepId = (typeof STEPS)[number]['id'];
+const stepIndex = (id: StepId) => STEPS.findIndex((s) => s.id === id);
+/** Changes closer together than this are undone in one step. */
+const UNDO_GROUP_MS = 700;
+const UNDO_LIMIT = 100;
 
 const randomSlug = () => `goal-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -44,7 +53,7 @@ const readAutosave = (slug: string | null): Autosave | null => {
 };
 const clearAutosave = (slug: string | null) => localStorage.removeItem(autosaveKey(slug));
 /** What matters for "is this different from the server?" */
-const fingerprint = (d: Draft) => JSON.stringify([d.config, d.slug, d.target, d.scoreTouched ? d.score : null, d.editorPassword, d.removeEditorPassword]);
+const fingerprint = (d: Draft) => JSON.stringify([d.config, d.slug, d.target, d.scoreTouched ? d.score : null, d.editorPassword, d.removeEditorPassword, d.clientId]);
 
 function newDraft(): Draft {
   return {
@@ -61,6 +70,9 @@ function newDraft(): Draft {
     editorPassword: '',
     removeEditorPassword: false,
     hasEditorPassword: false,
+    passwordPending: false,
+    clientId: null,
+    revision: 0,
   };
 }
 
@@ -68,7 +80,7 @@ function newDraft(): Draft {
 function draftFromServer(goal: StudioGoal): Draft {
   return {
     config: normalizeConfig(goal.draft ? goal.draft.config : goal.config),
-    slug: goal.slug,
+    slug: goal.draft?.slug ?? goal.slug,
     originalSlug: goal.slug,
     target: goal.draft ? goal.draft.target : goal.target,
     score: goal.score,
@@ -80,10 +92,11 @@ function draftFromServer(goal: StudioGoal): Draft {
     editorPassword: '',
     removeEditorPassword: false,
     hasEditorPassword: goal.hasEditorPassword,
+    passwordPending: !!goal.draft?.passwordChanged,
+    clientId: goal.clientId,
+    revision: goal.revision ?? 0,
   };
 }
-
-const draftPreviewUrl = (slug: string, token: string) => `${goalUrl(slug)}&draft=${encodeURIComponent(token)}`;
 
 export default function Wizard({ token, slug, onUnauthorized }: { token: string; slug: string | null; onUnauthorized: () => void }) {
   const [draft, setDraftState] = useState<Draft | null>(() => (slug ? null : newDraft()));
@@ -100,6 +113,11 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
   /** Colour mode shown in the previews (and edited in the appearance step). */
   const { mode: studioMode } = useStudioMode();
   const [previewMode, setPreviewMode] = useState<ColorMode>(studioMode);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
+  const [dialog, setDialog] = useState<'versions' | 'feedback' | null>(null);
+  const [conflict, setConflict] = useState<{ by: string | null; publish: boolean } | null>(null);
+  const undoStack = useRef<{ past: Draft[]; future: Draft[]; lastChange: number }>({ past: [], future: [], lastChange: 0 });
   /** A save that failed because the session expired; retried after re-login. */
   const pendingSave = useRef<boolean | null>(null);
 
@@ -143,16 +161,62 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
     if (!draft || !dirty) return;
     const id = setTimeout(() => {
       try {
-        localStorage.setItem(autosaveKey(slug), JSON.stringify({ draft, savedAt: Date.now() }));
+        // The password is left out: this copy stays readable on the device.
+        localStorage.setItem(autosaveKey(slug), JSON.stringify({ draft: { ...draft, editorPassword: '' }, savedAt: Date.now() }));
       } catch { /* storage full */ }
     }, 400);
     return () => clearTimeout(id);
   }, [draft, dirty, slug]);
 
-  const setDraft = useCallback((fn: (d: Draft) => Draft) => {
-    setDraftState((d) => (d ? fn(d) : d));
+  const latest = useRef(draft);
+  latest.current = draft;
+  /** Puts the current state on the undo stack (quick changes in a row count as one). */
+  const remember = useCallback(() => {
+    const stack = undoStack.current;
+    if (latest.current && Date.now() - stack.lastChange > UNDO_GROUP_MS) {
+      stack.past = [...stack.past, latest.current].slice(-UNDO_LIMIT);
+    }
+    stack.future = [];
+    stack.lastChange = Date.now();
+  }, []);
+  const setDraft = useCallback(
+    (fn: (d: Draft) => Draft) => {
+      remember();
+      setDraftState((d) => (d ? fn(d) : d));
+      setLastSaved(null);
+    },
+    [remember],
+  );
+
+  /** Undo / redo bring back what was typed, never what the server knows (published, revision, …). */
+  const travel = useCallback((from: 'past' | 'future', to: 'past' | 'future') => {
+    const stack = undoStack.current;
+    const target = stack[from].pop();
+    const now = latest.current;
+    if (!target || !now) return;
+    stack[to].push(now);
+    stack.lastChange = 0;
+    setDraftState({ ...now, config: target.config, slug: target.slug, target: target.target, clientId: target.clientId, score: target.score, scoreTouched: target.scoreTouched && now.baseScore === target.baseScore });
     setLastSaved(null);
   }, []);
+  const undo = useCallback(() => travel('past', 'future'), [travel]);
+  const redo = useCallback(() => travel('future', 'past'), [travel]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Text fields keep the browser's own undo.
+      if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyZ' || (e.target as HTMLElement).closest('input, textarea, select')) return;
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo]);
+
+  useEffect(() => {
+    api.listClients(token).then((r) => setClients(r.clients), () => undefined);
+    if (slug) api.feedbackList({ goal: slug, token }).then((r) => setFeedback(r.items), () => undefined);
+  }, [token, slug]);
 
   const patch = useCallback(
     (fn: (c: GoalConfig) => void) =>
@@ -178,11 +242,13 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
 
   const basicsErrors = useMemo(() => (draft ? validateBasics(draft) : {}), [draft]);
   const basicsValid = Object.keys(basicsErrors).length === 0;
+  /** The first two steps each check their own fields. */
+  const firstStepValid = !(basicsErrors.name || basicsErrors.slug || basicsErrors.target || basicsErrors.score);
 
-  async function save(publish: boolean) {
+  async function save(publish: boolean, overwrite = false) {
     if (!draft || busy) return;
     if (!basicsValid) {
-      setStep(0);
+      setStep(stepIndex(firstStepValid ? 'plan' : 'basics'));
       return;
     }
     if (publish) {
@@ -193,13 +259,14 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
           `${missing.map((m) => `${LANG_NAMES[m.lang]}: ${m.fields.length.toLocaleString('fa-IR')} متن`).join('، ')} هنوز متن پیش‌فرض دارد و ترجمه نشده است.\nبا همین وضعیت منتشر شود؟`,
         )
       ) {
-        setStep(3);
+        setStep(stepIndex('texts'));
         setTextLang(missing[0].lang);
         return;
       }
     }
     setBusy(publish ? 'publish' : 'draft');
     setError('');
+    setConflict(null);
     try {
       const saved = await api.save(token, {
         originalSlug: draft.originalSlug,
@@ -211,6 +278,8 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
         // otherwise a design change would wipe scores recorded in the meantime.
         ...(draft.scoreTouched ? { score: draft.score!, expectedScore: draft.baseScore } : {}),
         editorPassword: draft.removeEditorPassword ? null : draft.editorPassword || undefined,
+        clientId: draft.clientId,
+        ...(draft.originalSlug && !overwrite ? { expectedRevision: draft.revision } : {}),
       });
       const next = { ...draftFromServer(saved), config: draft.config, target: draft.target };
       setDraftState(next);
@@ -225,6 +294,8 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
         pendingSave.current = publish;
         setError('نشست شما منقضی شده است. دوباره وارد شوید؛ تغییرات شما حفظ شده و خودکار ذخیره می‌شود.');
         onUnauthorized();
+      } else if (err instanceof ApiError && err.code === 'design_changed') {
+        setConflict({ by: err.details.by ?? null, publish });
       } else if (err instanceof ApiError && err.code === 'score_changed') {
         const current = err.details.current ?? draft.baseScore;
         setDraftState({ ...draft, score: current, baseScore: current, scoreTouched: false });
@@ -232,7 +303,7 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
         setStep(0);
       } else {
         setError(messageFor(err));
-        if (err instanceof ApiError && ['invalid_slug', 'slug_taken', 'invalid_target', 'invalid_score', 'score_exceeds_target'].includes(err.code)) setStep(0);
+        if (err instanceof ApiError && ['invalid_slug', 'slug_taken', 'invalid_target', 'invalid_score'].includes(err.code)) setStep(0);
       }
     } finally {
       setBusy(null);
@@ -247,6 +318,33 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
     setError('');
     save(publish);
   }, [token]);
+
+  /** After a conflict: take the version somebody else saved; one undo brings the own work back. */
+  const openLatest = async () => {
+    if (!draft?.originalSlug) return;
+    try {
+      const loaded = draftFromServer(await api.getForEdit(token, draft.originalSlug));
+      undoStack.current.lastChange = 0;
+      remember();
+      setDraftState(loaded);
+      setServerPrint(fingerprint(loaded));
+      setConflict(null);
+    } catch (err) {
+      setConflict(null);
+      setError(messageFor(err));
+    }
+  };
+
+  const saveBrand = async () => {
+    if (!draft?.clientId) return;
+    try {
+      const saved = await api.saveClient(token, { id: draft.clientId, brand: brandOf(draft.config) });
+      setClients((list) => list.map((c) => (c.id === saved.id ? saved : c)));
+    } catch (err) {
+      setError(messageFor(err));
+      throw err;
+    }
+  };
 
   const discardDraft = async () => {
     if (!draft?.originalSlug || busy) return;
@@ -285,7 +383,10 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
     );
   }
 
-  const stepProps = { draft, setDraft, patch, token, previewMode, setPreviewMode };
+  const stepProps = { draft, setDraft, patch, token, previewMode, setPreviewMode, clients, saveBrand };
+  const openComments = feedback.filter((f) => f.kind === 'comment' && !f.resolved).length;
+  const approved = feedback.some((f) => f.kind === 'approve' && f.revision === draft.revision);
+  const iconButton = `${buttonClass.ghost} !px-2.5`;
   const current = STEPS[step].id;
   const isNew = !draft.originalSlug;
 
@@ -330,6 +431,23 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button className={iconButton} onClick={undo} disabled={undoStack.current.past.length === 0} title="واگرد (Ctrl+Z)" aria-label="واگرد">
+            <Undo2 size={16} />
+          </button>
+          <button className={iconButton} onClick={redo} disabled={undoStack.current.future.length === 0} title="انجام دوباره (Ctrl+Shift+Z)" aria-label="انجام دوباره">
+            <Redo2 size={16} />
+          </button>
+          {!isNew && (
+            <>
+              <button className={iconButton} onClick={() => setDialog('versions')} title="نسخه‌های منتشرشده" aria-label="نسخه‌های منتشرشده">
+                <History size={16} />
+              </button>
+              <button className={`${iconButton} ${openComments ? '!text-st-warn' : approved ? '!text-st-ok' : ''}`} onClick={() => setDialog('feedback')} title="نظر مشتری" aria-label="نظر مشتری">
+                {approved && !openComments ? <CheckCircle2 size={16} /> : <MessageSquare size={16} />}
+                {openComments > 0 && formatNumber(openComments, 'fa')}
+              </button>
+            </>
+          )}
           <ModeToggle />
           <button className={`${buttonClass.ghost} lg:hidden`} onClick={() => setShowMobilePreview(true)}>
             <Eye size={16} />
@@ -348,7 +466,18 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
           <button
             className={`${buttonClass.primary} !py-1.5`}
             onClick={() => {
-              setDraftState({ ...restoreCandidate.draft, baseScore: draft.baseScore, published: draft.published, hasDraft: draft.hasDraft, draftToken: draft.draftToken, hasEditorPassword: draft.hasEditorPassword, originalSlug: draft.originalSlug });
+              // Only what was typed comes back; what the server knows stays as loaded.
+              const { slug: typedSlug, target, score, scoreTouched, clientId = null, removeEditorPassword } = restoreCandidate.draft;
+              const sameScore = restoreCandidate.draft.baseScore === draft.baseScore;
+              setDraft((d) => ({
+                ...d,
+                config: normalizeConfig(restoreCandidate.draft.config),
+                slug: typedSlug,
+                target,
+                clientId,
+                removeEditorPassword,
+                ...(sameScore ? { score, scoreTouched } : {}),
+              }));
               setRestoreCandidate(null);
             }}
           >
@@ -369,7 +498,7 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
       {draft.hasDraft && draft.published && !dirty && (
         <div className="mb-4 flex flex-wrap items-center gap-3 glass rounded-2xl p-3 text-xs text-st-fg/80">
           <span className="flex-1 min-w-[200px]">در حال ویرایش پیش‌نویس هستید؛ بازدیدکنندگان هنوز نسخه‌ی قبلی را می‌بینند.</span>
-          {draft.draftToken && <CopyLink url={draftPreviewUrl(draft.slug, draft.draftToken)} label="لینک پیش‌نمایش" />}
+          {draft.draftToken && <CopyLink url={draftUrl(draft.originalSlug ?? draft.slug, draft.draftToken)} label="لینک پیش‌نمایش" />}
           <button className={`${buttonClass.danger} !py-1.5`} onClick={discardDraft} disabled={!!busy}>
             {busy === 'discard' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
             دور انداختن پیش‌نویس
@@ -381,7 +510,7 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
         <div className="mb-4 flex flex-wrap items-center gap-3 glass rounded-2xl !border-emerald-300/35 p-3 text-sm text-st-ok">
           <Check size={16} />
           <span className="flex-1">پیش‌نویس ذخیره شد. این لینک را برای تأیید بفرستید؛ صفحه‌ی عمومی تغییری نکرده است.</span>
-          <CopyLink url={draftPreviewUrl(draft.slug, draft.draftToken)} label="کپی لینک پیش‌نمایش" />
+          <CopyLink url={draftUrl(draft.originalSlug ?? draft.slug, draft.draftToken)} label="کپی لینک پیش‌نمایش" />
         </div>
       )}
 
@@ -395,7 +524,7 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
         <div className="min-w-0">
           <ol className="flex gap-1 overflow-x-auto pb-2 mb-5">
             {STEPS.map((s, i) => {
-              const blocked = i > 0 && !basicsValid;
+              const blocked = (i > 0 && !firstStepValid) || (i > 1 && !basicsValid);
               return (
                 <li key={s.id} className="shrink-0">
                   <button
@@ -417,11 +546,12 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
           </ol>
 
           {current === 'basics' && <BasicsStep {...stepProps} />}
+          {current === 'plan' && <PlanStep {...stepProps} />}
           {current === 'style' && <StyleStep {...stepProps} />}
           {current === 'appearance' && <AppearanceStep {...stepProps} />}
           {current === 'texts' && <TextsStep {...stepProps} lang={textLang} setLang={setTextLang} />}
           {current === 'features' && <FeaturesStep {...stepProps} />}
-          {current === 'review' && <Review draft={draft} justPublished={lastSaved === 'publish'} goTo={setStep} setTextLang={setTextLang} />}
+          {current === 'review' && <Review draft={draft} justPublished={lastSaved === 'publish'} goTo={(id) => setStep(stepIndex(id))} setTextLang={setTextLang} />}
 
           <div className="flex justify-between gap-2 mt-6">
             <button className={buttonClass.ghost} disabled={step === 0} onClick={() => setStep((s) => s - 1)}>
@@ -429,7 +559,7 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
               قبلی
             </button>
             {step < STEPS.length - 1 ? (
-              <button className={buttonClass.primary} disabled={!basicsValid} onClick={() => setStep((s) => s + 1)}>
+              <button className={buttonClass.primary} disabled={!firstStepValid || (step > 0 && !basicsValid)} onClick={() => setStep((s) => s + 1)}>
                 بعدی: {STEPS[step + 1].title}
                 <ArrowLeft size={16} />
               </button>
@@ -455,29 +585,28 @@ export default function Wizard({ token, slug, onUnauthorized }: { token: string;
           </div>
         </div>
       )}
+
+      {dialog === 'versions' && draft.originalSlug && (
+        <VersionsDialog
+          token={token}
+          slug={draft.originalSlug}
+          onClose={() => setDialog(null)}
+          onPick={(v) => {
+            setDraft((d) => ({ ...d, config: normalizeConfig(v.config), target: v.target }));
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog === 'feedback' && <FeedbackDialog token={token} items={feedback} onChange={setFeedback} onClose={() => setDialog(null)} />}
+      {conflict && <ConflictDialog by={conflict.by} onReload={openLatest} onOverwrite={() => save(conflict.publish, true)} onClose={() => setConflict(null)} />}
     </div>
   );
 }
 
 function CopyLink({ url, label }: { url: string; label: string }) {
-  const [copied, setCopied] = useState(false);
   return (
     <span className="inline-flex gap-1.5">
-      <button
-        className={`${buttonClass.ghost} !py-1.5`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(url);
-          } catch {
-            window.prompt('لینک:', url);
-          }
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        <Copy size={14} />
-        {copied ? 'کپی شد' : label}
-      </button>
+      <CopyButton text={url} label={label} />
       <a className={`${buttonClass.ghost} !py-1.5 !px-2.5`} href={url} target="_blank" rel="noreferrer" aria-label="باز کردن">
         <ExternalLink size={14} />
       </a>
@@ -485,7 +614,7 @@ function CopyLink({ url, label }: { url: string; label: string }) {
   );
 }
 
-function Review({ draft, justPublished, goTo, setTextLang }: { draft: Draft; justPublished: boolean; goTo: (step: number) => void; setTextLang: (l: Lang) => void }) {
+function Review({ draft, justPublished, goTo, setTextLang }: { draft: Draft; justPublished: boolean; goTo: (step: StepId) => void; setTextLang: (l: Lang) => void }) {
   const { config } = draft;
   const missing = untranslatedSummary(config);
   const contrast = activeModes(config).flatMap((m) => contrastIssues(config.theme.palettes[m]));
@@ -497,6 +626,11 @@ function Review({ draft, justPublished, goTo, setTextLang }: { draft: Draft; jus
     ['سبک نمایش', vizById(config.visualization.type).name],
     ['زبان‌ها', config.languages.map((l) => LANG_NAMES[l]).join('، ')],
     ['فونت', FONTS.find((f) => f.id === config.theme.font.id)?.name ?? ''],
+    [
+      'مهلت',
+      config.schedule.end ? `${config.schedule.start ? `${formatDay(config.schedule.start, 'fa')} تا ` : ''}${formatDay(config.schedule.end, 'fa')}` : 'ندارد',
+    ],
+    ['تیم‌ها', config.teams.length ? config.teams.map((t) => t.name).join('، ') : 'ندارد'],
     ['رمز ویرایشگر', draft.removeEditorPassword ? 'حذف می‌شود' : draft.editorPassword ? 'تنظیم می‌شود' : draft.hasEditorPassword ? 'دارد' : 'ندارد'],
   ];
 
@@ -530,14 +664,14 @@ function Review({ draft, justPublished, goTo, setTextLang }: { draft: Draft; jus
               className="block text-start underline decoration-dotted hover:text-st-fg"
               onClick={() => {
                 setTextLang(m.lang);
-                goTo(3);
+                goTo('texts');
               }}
             >
               {LANG_NAMES[m.lang]}: {m.fields.map((f) => TEXT_FIELDS.find((x) => x.key === f)?.label).join('، ')} هنوز ترجمه نشده است.
             </button>
           ))}
           {contrast.length > 0 && (
-            <button type="button" className="block text-start underline decoration-dotted hover:text-st-fg" onClick={() => goTo(2)}>
+            <button type="button" className="block text-start underline decoration-dotted hover:text-st-fg" onClick={() => goTo('appearance')}>
               خوانایی بعضی رنگ‌ها کافی نیست ({contrast.length.toLocaleString('fa-IR')} مورد).
             </button>
           )}

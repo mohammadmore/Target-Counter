@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, History, Loader2, LogOut, Minus, Plus, Undo2 } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, History, Loader2, LogOut, Minus, Plus, Undo2 } from 'lucide-react';
 import { api, ApiError, clearToken, loadToken, storeToken, type GoalPayload, type HistoryEntry, type ScoreUpdate } from '../lib/api';
 import { dirOf, formatNumber, formatPercent, fromDigits, toDigits, type Lang } from '../lib/format';
 import type { ColorMode, GoalConfig } from '../goal/types';
 import { assetUrl, ensureFont, logoFor, themeStyle } from '../goal/theme';
 import Credit from '../components/Credit';
+import { hrefFor } from '../router';
 import { timeAgo } from '../page/chrome';
 import NumberInput from '../components/NumberInput';
 import DigitWheel, { wheelColor } from './DigitWheel';
@@ -13,6 +14,8 @@ import { createSubmitter } from './submission';
 
 /** Beyond this many digits the wheels get too small to use; the typed input is enough. */
 const MAX_WHEELS = 10;
+
+const NAME_KEY = 'editor_name';
 
 const digitCount = (n: number) => Math.max(1, String(Math.max(0, Math.floor(n))).length);
 
@@ -38,6 +41,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
   const { score, target, slug } = goal;
 
   const [token, setToken] = useState<string | null>(() => loadToken('platform') ?? loadToken(slug));
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -47,6 +51,10 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
   const [sign, setSign] = useState<1 | -1>(1);
   const [amount, setAmount] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [team, setTeam] = useState('');
+  /** People who share the page's password say who they are; accounts are known by name. */
+  const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
+  const [noAccess, setNoAccess] = useState(false);
   const [newScore, setNewScore] = useState<number | null>(score);
   // The score the admin started editing from — sent so we can detect concurrent changes.
   const [baseline, setBaseline] = useState(score);
@@ -73,7 +81,10 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
     messageTimer.current = setTimeout(() => setMessage(null), kind === 'ok' ? 3000 : 7000);
   };
 
+  const sharedLogin = token !== null && token === loadToken(slug);
+
   const logout = useCallback(() => {
+    setNoAccess(false);
     clearToken('platform');
     clearToken(slug);
     setToken(null);
@@ -95,6 +106,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
       setHistory(await api.history(token, slug));
     } catch (err) {
       if (err instanceof ApiError && err.code === 'unauthorized') logout();
+      if (err instanceof ApiError && err.code === 'forbidden') setNoAccess(true);
     }
   }, [token, slug, logout]);
 
@@ -107,7 +119,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
     setLoggingIn(true);
     setLoginError('');
     try {
-      const result = await api.login(password, slug, remember);
+      const result = await api.login(password, username.trim() ? { username: username.trim(), remember } : { goal: slug, remember });
       storeToken(result.scope === 'platform' ? 'platform' : slug, result, remember);
       setToken(result.token);
       setPassword('');
@@ -123,7 +135,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
     if (!token || busy) return;
     setBusy(true);
     try {
-      await mutate(() => sendOnce(update, (u) => api.updateScore(token, slug, u)));
+      await mutate(() => sendOnce(sharedLogin && name.trim() ? { ...update, actorName: name.trim() } : update, (u) => api.updateScore(token, slug, u)));
       setAmount(null);
       setNote('');
       setSetDirty(false);
@@ -194,6 +206,18 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
           <p className="text-[0.85rem] text-text-muted mt-3 leading-relaxed">{t.loginHint}</p>
         </div>
         <input
+          value={username}
+          onChange={(e) => {
+            setUsername(e.target.value);
+            setLoginError('');
+          }}
+          autoComplete="username"
+          autoCapitalize="none"
+          aria-label={t.username}
+          placeholder={t.username}
+          className={inputClass}
+        />
+        <input
           type="password"
           value={password}
           onChange={(e) => {
@@ -226,18 +250,32 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
     );
   }
 
+  if (noAccess) {
+    return shell(
+      <div className="space-y-4 text-center">
+        <p className="text-[0.95rem] text-text leading-relaxed">{t.noAccess}</p>
+        <button onClick={logout} className={primaryButton}>
+          {t.logout}
+        </button>
+        <button onClick={onBack} className="text-[0.85rem] text-text-muted hover:text-primary-light">
+          {t.back}
+        </button>
+      </div>,
+    );
+  }
+
   // ---------------------------------------------------------------- editor
   const signedAmount = amount === null ? null : amount * sign;
   const addPreview = signedAmount === null ? null : score + signedAmount;
   const addError =
-    addPreview === null ? null : addPreview < 0 ? errors.below_zero : addPreview > target ? errors.score_exceeds_target : null;
+    addPreview === null ? null : addPreview < 0 ? errors.below_zero : null;
 
   const wheels = Math.max(digitCount(target), digitCount(newScore ?? 0));
   const showWheels = wheels <= MAX_WHEELS;
   const digits = toDigits(newScore ?? 0, wheels);
-  const setError = newScore === null ? t.enterScore : newScore > target ? errors.score_exceeds_target : null;
+  const setError = newScore === null ? t.enterScore : null;
 
-  const pct = (n: number) => `${formatPercent((Math.min(n, target) / target) * 100, lang)}%`;
+  const pct = (n: number) => `${formatPercent((n / target) * 100, lang)}%${n > target ? ` (${t.overTarget})` : ''}`;
 
   return shell(
     <div className="space-y-5">
@@ -273,6 +311,21 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
         </div>
       </div>
 
+      {sharedLogin && (
+        <input
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            localStorage.setItem(NAME_KEY, e.target.value);
+          }}
+          maxLength={80}
+          autoComplete="name"
+          placeholder={t.yourName}
+          aria-label={t.yourName}
+          className={`${inputClass} !text-[0.9rem]`}
+        />
+      )}
+
       {/* Mode tabs */}
       <div className="grid grid-cols-2 p-1 rounded-[10px] bg-bg/70 border border-primary/20" role="tablist">
         {(['add', 'set'] as const).map((m) => (
@@ -295,7 +348,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
             e.preventDefault();
             if (!amount) return flash('error', t.enterAmount);
             if (addError) return flash('error', addError);
-            submit({ mode: 'add', amount: amount * sign, note: note || undefined });
+            submit({ mode: 'add', amount: amount * sign, note: note || undefined, ...(team ? { team } : {}) });
           }}
         >
           <div className="flex gap-2">
@@ -317,6 +370,16 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
             </div>
             <NumberInput value={amount} onChange={setAmount} lang={lang} placeholder={t.amount} aria-label={t.amount} className={inputClass} autoFocus />
           </div>
+          {config.teams.length > 0 && (
+            <select value={team} onChange={(e) => setTeam(e.target.value)} aria-label={t.team} className={`${inputClass} !text-[0.9rem]`}>
+              <option value="">{t.noTeam}</option>
+              {config.teams.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          )}
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder={t.notePlaceholder} aria-label={t.note} className={`${inputClass} !text-[0.9rem]`} />
           <div className="flex justify-between text-[0.85rem] min-h-[1.3em]">
             {addPreview !== null && (
@@ -404,10 +467,16 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
 
       {/* History */}
       <section className="border-t border-dashed border-primary/20 pt-4">
-        <h2 className="flex items-center gap-1.5 text-[0.85rem] font-bold text-text mb-2">
-          <History size={15} />
-          {t.history}
-        </h2>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h2 className="flex items-center gap-1.5 text-[0.85rem] font-bold text-text">
+            <History size={15} />
+            {t.history}
+          </h2>
+          <a href={hrefFor({ kind: 'report', slug })} className="flex items-center gap-1.5 text-[0.78rem] text-primary-light hover:underline">
+            <FileSpreadsheet size={14} />
+            {t.report}
+          </a>
+        </div>
         {!history ? (
           <div className="flex justify-center py-3">
             <Loader2 size={18} className="animate-spin text-text-muted" />
@@ -419,6 +488,7 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
             {history.entries.map((e) => {
               const delta = e.newScore - e.oldScore;
               const noteText = e.kind === 'undo' ? `${t.undoOf} ${e.note ?? ''}` : e.note === 'studio' ? t.studio : e.note;
+              const teamName = e.team && config.teams.find((x) => x.id === e.team)?.name;
               return (
                 <li key={e.id} className={`flex items-center gap-2 text-[0.8rem] rounded-[8px] px-2 py-1.5 bg-bg/50 ${e.reverted ? 'opacity-50' : ''}`}>
                   <span className={`font-bold shrink-0 ${delta >= 0 ? 'text-primary-light' : 'text-danger'} ${e.reverted ? 'line-through' : ''}`} style={{ direction: 'ltr' }}>
@@ -426,11 +496,11 @@ export default function ScoreEditor({ goal, config, lang, colorMode, mutate, ref
                     {formatNumber(Math.abs(delta), lang)}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-text-muted">
-                    {noteText}
+                    {[teamName, noteText].filter(Boolean).join(' · ')}
                     {e.reverted && ` (${t.reverted})`}
                   </span>
                   <span className="shrink-0 text-[0.7rem] text-text-muted/80">
-                    {e.actor === 'platform' ? t.byAdmin : t.byEditor} · {timeAgo(e.at, lang)}
+                    {e.actorName ?? (e.actor === 'platform' ? t.byAdmin : t.byEditor)} · {timeAgo(e.at, lang)}
                   </span>
                   {history.undoableId === e.id && (
                     <button

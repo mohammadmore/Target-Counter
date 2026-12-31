@@ -1,13 +1,13 @@
 import { EASE, PercentReadout, formatCompact, milestoneFractions, useEntrance, type VizProps } from './common';
 
 /** Thick horizontal progress bar with milestones and a floating marker. */
-export default function BarViz({ ratio, target, lang, label, config, compact }: VizProps) {
+export default function BarViz({ ratio, progress, target, lang, label, config, compact }: VizProps) {
   const shown = useEntrance(ratio);
   const transition = `${EASE} 1.8s`;
 
   return (
     <div className="w-full max-w-[520px] mx-auto px-2">
-      <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+      <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
 
       <div className="relative mt-8">
         {/* Position pin (the percentage itself is shown above) */}

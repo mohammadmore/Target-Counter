@@ -8,6 +8,8 @@ export interface VizProps {
   target: number;
   /** 0..1, already clamped */
   ratio: number;
+  /** Like ratio, but goes above 1 when the target is exceeded. */
+  progress: number;
   lang: Lang;
   config: GoalConfig;
   /** The goal's "label inside the visualization" text */

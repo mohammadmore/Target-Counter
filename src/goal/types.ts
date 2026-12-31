@@ -31,6 +31,8 @@ export interface GoalTexts {
   celebrationTitle: string;
   celebrationBody: string;
   afterGoal: string;
+  /** Shown for a few seconds when 25 / 50 / 75 % is passed. */
+  milestoneText: string;
   footer: string;
 }
 
@@ -63,6 +65,23 @@ export interface GoalFeatures {
   languageSwitch: boolean;
   /** "Updated 2 hours ago" line under the numbers. */
   lastUpdated: boolean;
+  /** Short celebration at 25, 50 and 75 %. */
+  milestones: boolean;
+  /** Days left and ahead / behind, when the goal has a deadline. */
+  pace: boolean;
+  /** Share of each team, when teams are defined. */
+  teams: boolean;
+  /** Chart of the score over time. */
+  trend: boolean;
+  /** Share button: link, QR code, TV mode. */
+  share: boolean;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  /** 0 = no target of its own. */
+  target: number;
 }
 
 export interface GoalConfig {
@@ -102,12 +121,10 @@ export interface GoalConfig {
   /** Optional variant for dark backgrounds. */
   logoDark: string;
   logoPlacements: LogoPlacements;
+  /** Picture shown when the link is shared (1200×630). Empty = the generic one. */
+  shareImage: string;
+  /** Local days as YYYY-MM-DD, or empty. */
+  schedule: { start: string; end: string };
+  teams: Team[];
   features: GoalFeatures;
-}
-
-export interface GoalData {
-  slug: string;
-  config: GoalConfig;
-  score: number;
-  target: number;
 }

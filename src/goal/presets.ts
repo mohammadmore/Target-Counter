@@ -158,6 +158,7 @@ export const DEFAULT_TEXTS: Record<Lang, GoalTexts> = {
     celebrationTitle: 'به هدف رسیدیم!',
     celebrationBody: 'با همت و تلاش همه‌ی اعضای تیم\nاین هدف محقق شد',
     afterGoal: 'پیش به سوی هدف بعدی',
+    milestoneText: 'از {percent} مسیر گذشتیم!',
     footer: '',
   },
   ar: {
@@ -171,6 +172,7 @@ export const DEFAULT_TEXTS: Record<Lang, GoalTexts> = {
     celebrationTitle: 'وصلنا إلى الهدف!',
     celebrationBody: 'بفضل جهود جميع أعضاء الفريق\nتحقق هذا الهدف',
     afterGoal: 'نحو الهدف التالي',
+    milestoneText: 'تجاوزنا {percent} من الطريق!',
     footer: '',
   },
   en: {
@@ -184,6 +186,7 @@ export const DEFAULT_TEXTS: Record<Lang, GoalTexts> = {
     celebrationTitle: 'Goal reached!',
     celebrationBody: 'Thanks to the effort of every team member\nwe made it',
     afterGoal: 'On to the next goal',
+    milestoneText: 'We passed {percent} of the way!',
     footer: '',
   },
 };
@@ -198,6 +201,7 @@ export const TEXT_FIELDS: { key: keyof GoalTexts; label: string; multiline?: boo
   { key: 'celebrationTitle', label: 'تیتر جشن رسیدن به هدف' },
   { key: 'celebrationBody', label: 'متن جشن', multiline: true },
   { key: 'afterGoal', label: 'متن بعد از رسیدن به هدف' },
+  { key: 'milestoneText', label: 'پیام عبور از ۲۵، ۵۰ و ۷۵ درصد' },
   { key: 'footer', label: 'پانویس', hint: 'مثلاً نام سازمان' },
   { key: 'pageTitle', label: 'عنوان تب مرورگر', hint: 'خالی = همان تیتر اصلی' },
 ];
@@ -226,6 +230,9 @@ export function createDefaultConfig(): GoalConfig {
     logo: '',
     logoDark: '',
     logoPlacements: { header: true, editor: true, poster: true, favicon: false },
+    shareImage: '',
+    schedule: { start: '', end: '' },
+    teams: [],
     features: {
       stats: true,
       celebration: true,
@@ -235,6 +242,11 @@ export function createDefaultConfig(): GoalConfig {
       editorButton: false,
       languageSwitch: true,
       lastUpdated: true,
+      milestones: true,
+      pace: true,
+      teams: true,
+      trend: false,
+      share: true,
     },
   };
 }
@@ -259,6 +271,7 @@ export function createKiyanConfig(): GoalConfig {
         celebrationTitle: 'سفیر مروارید کیان تیم',
         celebrationBody: 'با همت و تلاش اعضای هدفمند\nاین خانواده تیک شد',
         afterGoal: 'پیش به سوی تکثیر سفیر مروارید',
+        milestoneText: DEFAULT_TEXTS.fa.milestoneText,
         footer: 'KIYAN TEAM',
       },
       ar: {
@@ -272,6 +285,7 @@ export function createKiyanConfig(): GoalConfig {
         celebrationTitle: 'سفير لؤلؤة فريق كيان',
         celebrationBody: 'بفضل جهود ومساعي الأعضاء الهادفين\nفي هذه العائلة تم تحقيقه',
         afterGoal: 'نحو مضاعفة سفراء اللؤلؤ',
+        milestoneText: DEFAULT_TEXTS.ar.milestoneText,
         footer: 'فريق كيان',
       },
       en: { ...DEFAULT_TEXTS.en, footer: 'KIYAN TEAM' },

@@ -8,12 +8,12 @@ const CAPTION: Record<Lang, (one: string) => string> = {
 };
 
 /** 10×10 grid of pearls — every pearl is 1% of the goal. */
-export default function WaffleViz({ ratio, lang, label, compact }: VizProps) {
+export default function WaffleViz({ ratio, progress, lang, label, compact }: VizProps) {
   const shown = useEntrance(ratio) * 100;
 
   return (
     <div className="w-full max-w-[380px] mx-auto flex flex-col items-center gap-5">
-      <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+      <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
       <div className={`grid grid-cols-10 ${compact ? 'gap-1 w-[170px]' : 'gap-[clamp(4px,1.4vw,8px)] w-full'}`}>
         {Array.from({ length: 100 }, (_, i) => {
           const row = Math.floor(i / 10);

@@ -1,10 +1,12 @@
 import { isLang, LANGS } from '../lib/format';
 import { createDefaultConfig, createKiyanConfig, FONTS, PALETTES } from './presets';
+import { isDay } from '../lib/calendar';
 import { deriveCounterpart, isLight } from './quality';
-import { VIZ_TYPES, type ColorMode, type GoalConfig, type Palette } from './types';
+import { VIZ_TYPES, type ColorMode, type GoalConfig, type Palette, type Team } from './types';
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const MAX_TEXT = 400;
+export const MAX_TEAMS = 20;
 
 type Plain = Record<string, unknown>;
 const isPlain = (v: unknown): v is Plain => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -43,6 +45,11 @@ export function normalizeConfig(raw: unknown): GoalConfig {
   const base = raw === null || raw === undefined ? createKiyanConfig() : createDefaultConfig();
   const cfg = mergeShape(base, migrateLegacyTheme(raw));
 
+  // Designs saved before these existed keep looking the way they were published.
+  const savedFeatures = isPlain(raw) && isPlain(raw.features) ? raw.features : {};
+  if (savedFeatures.milestones === undefined) cfg.features.milestones = false;
+  if (savedFeatures.share === undefined) cfg.features.share = false;
+
   cfg.version = 1;
   cfg.languages = Array.from(new Set(cfg.languages.filter(isLang)));
   if (cfg.languages.length === 0) cfg.languages = ['fa'];
@@ -70,7 +77,26 @@ export function normalizeConfig(raw: unknown): GoalConfig {
   cfg.logo = safeAssetUrl(cfg.logo);
   cfg.logoDark = safeAssetUrl(cfg.logoDark);
 
+  cfg.shareImage = safeAssetUrl(cfg.shareImage);
+  if (!isDay(cfg.schedule.start)) cfg.schedule.start = '';
+  if (!isDay(cfg.schedule.end)) cfg.schedule.end = '';
+  cfg.teams = normalizeTeams(cfg.teams);
+
   return cfg;
+}
+
+function normalizeTeams(raw: unknown[]): Team[] {
+  const teams: Team[] = [];
+  for (const t of raw) {
+    if (!isPlain(t) || typeof t.id !== 'string' || !/^[a-z0-9]{1,40}$/.test(t.id) || teams.some((x) => x.id === t.id)) continue;
+    const target = Number(t.target);
+    teams.push({
+      id: t.id,
+      name: typeof t.name === 'string' ? t.name.slice(0, 60) : '',
+      target: Number.isSafeInteger(target) && target > 0 ? target : 0,
+    });
+  }
+  return teams.slice(0, MAX_TEAMS);
 }
 
 /**

@@ -5,7 +5,7 @@ const R = 85;
 const CIRC = 2 * Math.PI * R;
 
 /** Donut ring with an optional rotating text band around it. */
-export default function RingViz({ ratio, lang, label, config, compact }: VizProps) {
+export default function RingViz({ ratio, progress, lang, label, config, compact }: VizProps) {
   const id = useSvgId('ring');
   const ringText = config.visualization.ringText.trim();
   const repeated = ringText ? `${ringText} • `.repeat(Math.max(1, Math.round(60 / (ringText.length + 3)))) : '';
@@ -66,7 +66,7 @@ export default function RingViz({ ratio, lang, label, config, compact }: VizProp
       )}
 
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+        <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
       </div>
     </div>
   );

@@ -13,7 +13,7 @@ const polar = (ratio: number, radius: number) => {
 };
 
 /** Speedometer-style half dial with an animated needle. */
-export default function GaugeViz({ ratio, target, lang, label, config, compact }: VizProps) {
+export default function GaugeViz({ ratio, progress, target, lang, label, config, compact }: VizProps) {
   const id = useSvgId('gauge');
   const shown = useEntrance(ratio);
   const inner = R - BAND / 2 - 7;
@@ -87,7 +87,7 @@ export default function GaugeViz({ ratio, target, lang, label, config, compact }
         </g>
       </svg>
       <div className="-mt-1">
-        <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+        <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
       </div>
     </div>
   );

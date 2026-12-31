@@ -8,7 +8,7 @@ const TUBE_X = 62;
 const TUBE_W = 36;
 
 /** Classic fundraising thermometer. */
-export default function ThermometerViz({ ratio, target, lang, label, config, compact }: VizProps) {
+export default function ThermometerViz({ ratio, progress, target, lang, label, config, compact }: VizProps) {
   const id = useSvgId('thermo');
   const height = BOTTOM - TOP;
   const level = BOTTOM - ratio * height;
@@ -61,7 +61,7 @@ export default function ThermometerViz({ ratio, target, lang, label, config, com
           );
         })}
       </svg>
-      <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+      <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
     </div>
   );
 }

@@ -22,7 +22,7 @@ function Roller({ digit, glyphs, delay }: { digit: number; glyphs: string[]; del
 }
 
 /** Big rolling odometer of the remaining (or achieved) amount. */
-export default function CounterViz({ score, target, ratio, lang, label, config, compact }: VizProps) {
+export default function CounterViz({ score, target, ratio, progress, lang, label, config, compact }: VizProps) {
   const value = config.visualization.counterMode === 'score' ? score : Math.max(target - score, 0);
   const glyphs = digitGlyphs(lang);
   const text = formatNumber(Math.round(value), lang);
@@ -68,7 +68,7 @@ export default function CounterViz({ score, target, ratio, lang, label, config, 
           />
         </div>
         <div className="mt-1.5 text-center text-[0.8rem] text-text-muted" style={{ direction: 'ltr' }}>
-          {formatPercent(ratio * 100, lang)}%
+          {formatPercent(progress * 100, lang)}%
         </div>
       </div>
     </div>

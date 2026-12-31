@@ -21,9 +21,9 @@ const FRONT = wavePath(7);
 const BACK = wavePath(5);
 
 /** A sphere filling up with animated liquid. */
-export default function LiquidViz({ ratio, lang, label, compact }: VizProps) {
+export default function LiquidViz({ ratio, progress, lang, label, compact }: VizProps) {
   const id = useSvgId('liquid');
-  const pct = useAnimatedNumber(ratio * 100, 1800);
+  const pct = useAnimatedNumber(progress * 100, 1800);
   // Surface y: bottom of the sphere at 0%, top at 100% (with a little headroom for the wave).
   const level = C + INNER - ratio * (2 * INNER + 8);
 

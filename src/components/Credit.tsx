@@ -115,7 +115,8 @@ export default function Credit({ mode, tone, lang = 'fa' }: { mode: ColorMode; t
     <div
       ref={rootRef}
       data-capture-skip=""
-      className="fixed z-[55] left-1/2 -translate-x-1/2 bottom-[max(10px,env(safe-area-inset-bottom))] font-vazirmatn"
+      // On phones and on paper the credit stays at the end of the page instead of covering its text.
+      className={`fixed max-sm:absolute print:absolute z-[55] left-1/2 -translate-x-1/2 bottom-[max(10px,env(safe-area-inset-bottom))] font-vazirmatn`}
       dir="rtl"
     >
       {open && (

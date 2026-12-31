@@ -1,4 +1,4 @@
-import { API_URL, DEFAULT_TARGET } from '../config';
+import { API_URL } from '../config';
 
 export const CONTACT_TYPES = ['website', 'email', 'phone', 'whatsapp', 'telegram', 'instagram', 'linkedin', 'link'] as const;
 export type ContactType = (typeof CONTACT_TYPES)[number];
@@ -31,15 +31,94 @@ export interface GoalPayload {
   scoreUpdatedAt: number;
   /** True when this payload shows an unpublished draft (preview link). */
   isDraft: boolean;
+  /** Changes with every design save. */
+  revision?: number;
+  /** Net score per team id. */
+  teams?: { id: string; score: number }[];
+  /** Score at the end of each day that had an update. */
+  trend?: TrendDay[];
   /** Included by the server so the credit needs no extra request. */
   platform?: PlatformProfile;
+  /** Sent back when polling; the server answers "unchanged" while it still matches. */
+  tag?: string;
+}
+
+export interface TrendDay {
+  /** YYYY-MM-DD */
+  day: string;
+  score: number;
 }
 
 export interface StudioGoal extends GoalPayload {
-  draft: { config: unknown; target: number } | null;
+  draft: { config: unknown; target: number; slug?: string; passwordChanged?: boolean } | null;
   draftToken: string | null;
   published: boolean;
   hasEditorPassword: boolean;
+  clientId: number | null;
+  savedBy: string | null;
+}
+
+export const ROLES = ['owner', 'admin', 'designer', 'manager', 'editor'] as const;
+export type Role = (typeof ROLES)[number];
+
+export interface Me {
+  role: Role;
+  name: string;
+  clientId: number | null;
+  clientName: string | null;
+}
+
+export interface User {
+  id: number;
+  name: string;
+  username: string;
+  role: Exclude<Role, 'owner'>;
+  clientId: number | null;
+  disabled: boolean;
+  /** Has chosen a password. */
+  active: boolean;
+}
+
+export interface Client {
+  id: number;
+  name: string;
+  /** Saved look (see goal/brand.ts), or null. */
+  brand: unknown;
+}
+
+export interface Revision {
+  id: number;
+  author: string | null;
+  target: number;
+  at: number;
+}
+
+export interface FeedbackItem {
+  id: number;
+  revision: number;
+  kind: 'comment' | 'approve';
+  author: string;
+  body: string;
+  resolved: boolean;
+  at: number;
+}
+
+export interface ActivityItem {
+  id: number;
+  actor: string;
+  action: string;
+  subject: string;
+  at: number;
+}
+
+export interface ReportData {
+  goal: GoalPayload;
+  /** Newest first. */
+  entries: HistoryEntry[];
+  /** True when older entries were left out. */
+  truncated: boolean;
+  teams: { id: string; score: number }[];
+  trend: TrendDay[];
 }
 
 export interface GoalSummary {
@@ -51,7 +130,18 @@ export interface GoalSummary {
   scoreUpdatedAt: number;
   hasEditorPassword: boolean;
   hasDraft: boolean;
+  /** For the preview link; null when this person may not review drafts. */
+  draftToken: string | null;
   published: boolean;
+  schedule: unknown;
+  clientId: number | null;
+  archived: boolean;
+  deleted: boolean;
+  savedBy: string | null;
+  /** Open comments from the client. */
+  comments: number;
+  /** The client approved the current design. */
+  approved: boolean;
 }
 
 export interface HistoryEntry {
@@ -60,6 +150,8 @@ export interface HistoryEntry {
   oldScore: number;
   newScore: number;
   actor: 'platform' | 'editor';
+  actorName: string | null;
+  team: string | null;
   note: string | null;
   reverted: boolean;
   at: number;
@@ -73,8 +165,8 @@ export interface LoginResult {
 }
 
 /** `requestId` makes re-sending safe: the server records each id only once. */
-export type ScoreUpdate = { requestId?: string; note?: string } & (
-  | { mode: 'add'; amount: number }
+export type ScoreUpdate = { requestId?: string; note?: string; actorName?: string } & (
+  | { mode: 'add'; amount: number; team?: string }
   | { mode: 'set'; score: number; expectedScore?: number; target?: number }
 );
 
@@ -90,6 +182,9 @@ export interface SaveGoalInput {
   expectedScore?: number;
   /** undefined/"" = keep, null = remove, string = set */
   editorPassword?: string | null;
+  /** Revision the edit started from; a mismatch is refused with design_changed. */
+  expectedRevision?: number;
+  clientId?: number | null;
 }
 
 export type ApiErrorCode =
@@ -113,6 +208,16 @@ export type ApiErrorCode =
   | 'file_too_large'
   | 'unsupported_file'
   | 'upload_failed'
+  | 'design_changed'
+  | 'invalid_team'
+  | 'name_required'
+  | 'invalid_username'
+  | 'username_taken'
+  | 'client_required'
+  | 'client_in_use'
+  | 'own_account'
+  | 'invalid_invite'
+  | 'invalid_request'
   | 'server_error'
   | 'unknown';
 
@@ -121,7 +226,7 @@ export class ApiError extends Error {
     public readonly code: ApiErrorCode,
     public readonly status?: number,
     /** Server-provided extras, e.g. the current score on conflicts. */
-    public readonly details: { current?: number } = {},
+    public readonly details: { current?: number; by?: string | null } = {},
   ) {
     super(code);
     this.name = 'ApiError';
@@ -132,6 +237,7 @@ const KNOWN_CODES = new Set<string>([
   'not_configured', 'not_found', 'invalid_password', 'too_many_attempts', 'unauthorized', 'forbidden', 'invalid_score',
   'invalid_target', 'score_exceeds_target', 'below_zero', 'score_changed', 'cannot_undo', 'invalid_slug', 'slug_taken',
   'invalid_config', 'weak_password', 'file_too_large', 'unsupported_file', 'upload_failed', 'server_error',
+  'design_changed', 'invalid_team', 'name_required', 'invalid_username', 'username_taken', 'client_required', 'client_in_use', 'own_account', 'invalid_invite', 'invalid_request',
 ]);
 
 /** Persian messages for the studio (the score editor has its own fa/ar/en copy). */
@@ -139,7 +245,7 @@ export const ERROR_MESSAGES: Record<ApiErrorCode, string> = {
   unavailable: 'ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.',
   not_configured: 'سرور هنوز پیکربندی نشده است (فایل kiyan-config.php).',
   not_found: 'این صفحه پیدا نشد.',
-  invalid_password: 'رمز عبور اشتباه است.',
+  invalid_password: 'نام کاربری یا رمز عبور اشتباه است.',
   too_many_attempts: 'تعداد تلاش‌های ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.',
   unauthorized: 'نشست شما منقضی شده است. لطفاً دوباره وارد شوید.',
   forbidden: 'شما اجازه‌ی این کار را ندارید.',
@@ -152,7 +258,17 @@ export const ERROR_MESSAGES: Record<ApiErrorCode, string> = {
   invalid_slug: 'آدرس صفحه فقط می‌تواند حروف کوچک انگلیسی، عدد و خط تیره باشد.',
   slug_taken: 'این آدرس قبلاً برای صفحه‌ی دیگری استفاده شده است.',
   invalid_config: 'تنظیمات صفحه معتبر نیست یا بیش از حد بزرگ است.',
-  weak_password: 'رمز ویرایشگر باید حداقل ۶ کاراکتر باشد.',
+  weak_password: 'رمز خیلی کوتاه است (رمز ویرایشگر حداقل ۶ و رمز حساب کاربری حداقل ۸ کاراکتر).',
+  design_changed: 'در این فاصله شخص دیگری این طراحی را تغییر داده است.',
+  invalid_team: 'این تیم دیگر در صفحه تعریف نشده است.',
+  name_required: 'نام را بنویسید.',
+  invalid_username: 'نام کاربری فقط حروف انگلیسی، عدد، نقطه و خط تیره (۳ تا ۴۰ کاراکتر).',
+  username_taken: 'این نام کاربری قبلاً استفاده شده است.',
+  client_required: 'یک مشتری انتخاب کنید.',
+  client_in_use: 'این مشتری هنوز صفحه یا کاربر دارد. اول آن‌ها را به مشتری دیگری منتقل یا حذف کنید.',
+  own_account: 'حساب خودتان را نمی‌توانید از اینجا تغییر دهید.',
+  invalid_invite: 'این لینک استفاده شده یا منقضی شده است. از مدیر استودیو لینک تازه بخواهید.',
+  invalid_request: 'درخواست کامل نیست.',
   file_too_large: 'حجم فایل بیش از حد مجاز است (تصویر ۵ و فونت ۳ مگابایت).',
   unsupported_file: 'نوع فایل پشتیبانی نمی‌شود.',
   upload_failed: 'آپلود فایل ناموفق بود.',
@@ -185,9 +301,9 @@ export async function parseResponse<T>(response: Response): Promise<T> {
     throw new ApiError('unavailable', response.status);
   }
   if (!response.ok) {
-    const b = body as { error?: string; current?: number };
+    const b = body as { error?: string; current?: number; by?: string | null };
     const code = b?.error ?? '';
-    throw new ApiError(KNOWN_CODES.has(code) ? (code as ApiErrorCode) : 'unknown', response.status, { current: b?.current });
+    throw new ApiError(KNOWN_CODES.has(code) ? (code as ApiErrorCode) : 'unknown', response.status, { current: b?.current, by: b?.by });
   }
   return body as T;
 }
@@ -199,21 +315,22 @@ const post = <T>(payload: Record<string, unknown>, token?: string) =>
     body: JSON.stringify(payload),
   });
 
-export const goalQuery = (slug: string | null, draftToken?: string | null) => {
+export const goalQuery = (slug: string | null, draftToken?: string | null, since?: string) => {
   const q = new URLSearchParams();
   if (slug) q.set('goal', slug);
   if (draftToken) q.set('draft', draftToken);
+  if (since) q.set('since', since);
   const s = q.toString();
   return s ? `?${s}` : '';
 };
 
-interface Api {
-  getGoal(slug: string | null, signal?: AbortSignal, draftToken?: string | null): Promise<GoalPayload>;
-  login(password: string, goal?: string, remember?: boolean): Promise<LoginResult>;
+export interface Api {
+  getGoal(slug: string | null, signal?: AbortSignal, draftToken?: string | null, since?: string): Promise<GoalPayload | { unchanged: true }>;
+  login(password: string, options?: { goal?: string; remember?: boolean; username?: string }): Promise<LoginResult>;
   updateScore(token: string, goal: string, update: ScoreUpdate): Promise<GoalPayload & { entryId: number | null }>;
   history(token: string, goal: string): Promise<{ entries: HistoryEntry[]; undoableId: number | null }>;
   undo(token: string, goal: string, entryId: number): Promise<GoalPayload>;
-  list(token: string): Promise<{ goals: GoalSummary[]; defaultGoal: string | null; platform?: PlatformProfile }>;
+  list(token: string): Promise<{ goals: GoalSummary[]; clients: Client[]; defaultGoal: string | null; platform?: PlatformProfile }>;
   getPlatform(): Promise<PlatformProfile>;
   savePlatform(token: string, profile: PlatformProfile): Promise<PlatformProfile>;
   getForEdit(token: string, goal: string): Promise<StudioGoal>;
@@ -222,11 +339,39 @@ interface Api {
   remove(token: string, goal: string): Promise<void>;
   setDefault(token: string, goal: string): Promise<void>;
   upload(token: string, kind: 'image' | 'font', file: File): Promise<{ url: string }>;
+  report(token: string, goal: string, from?: string, to?: string): Promise<ReportData>;
+  me(token: string): Promise<Me>;
+  changePassword(token: string, current: string, password: string): Promise<LoginResult>;
+  inviteInfo(invite: string): Promise<{ name: string; username: string }>;
+  acceptInvite(invite: string, password: string): Promise<LoginResult>;
+  listUsers(token: string): Promise<{ users: User[]; roles: User['role'][] }>;
+  saveUser(token: string, user: Partial<User>): Promise<{ user: User; invite: string | null }>;
+  inviteUser(token: string, id: number): Promise<{ invite: string }>;
+  deleteUser(token: string, id: number): Promise<void>;
+  listClients(token: string): Promise<{ clients: Client[] }>;
+  saveClient(token: string, client: Partial<Client>): Promise<Client>;
+  deleteClient(token: string, id: number): Promise<void>;
+  archive(token: string, goal: string, archived: boolean): Promise<void>;
+  restore(token: string, goal: string): Promise<void>;
+  purge(token: string, goal: string): Promise<void>;
+  revisions(token: string, goal: string): Promise<{ items: Revision[] }>;
+  revision(token: string, goal: string, id: number): Promise<{ config: unknown; target: number }>;
+  activity(token: string): Promise<{ items: ActivityItem[] }>;
+  feedbackList(access: ReviewAccess): Promise<{ items: FeedbackItem[] }>;
+  feedback(access: ReviewAccess, input: { kind: FeedbackItem['kind']; author: string; body: string; revision?: number }): Promise<{ items: FeedbackItem[] }>;
+  resolveFeedback(token: string, id: number, resolved: boolean): Promise<void>;
+}
+
+/** Drafts are reviewed with the token in their link, or by a signed-in person. */
+export interface ReviewAccess {
+  goal: string;
+  draft?: string | null;
+  token?: string;
 }
 
 const realApi: Api = {
-  getGoal: (slug, signal, draftToken) => request<GoalPayload>({ signal }, goalQuery(slug, draftToken)),
-  login: (password, goal, remember) => post<LoginResult>({ action: 'login', password, remember: !!remember, ...(goal ? { goal } : {}) }),
+  getGoal: (slug, signal, draftToken, since) => request({ signal }, goalQuery(slug, draftToken, since)),
+  login: (password, options = {}) => post<LoginResult>({ action: 'login', password, ...options }),
   updateScore: (token, goal, update) => post({ action: 'update', goal, ...update }, token),
   history: (token, goal) => post({ action: 'history', goal }, token),
   undo: (token, goal, entryId) => post({ action: 'undo', goal, entryId }, token),
@@ -236,12 +381,8 @@ const realApi: Api = {
   getForEdit: (token, goal) => post({ action: 'get', goal }, token),
   save: (token, input) => post({ action: 'save', ...input }, token),
   discardDraft: (token, goal) => post({ action: 'discardDraft', goal }, token),
-  remove: async (token, goal) => {
-    await post({ action: 'delete', goal }, token);
-  },
-  setDefault: async (token, goal) => {
-    await post({ action: 'setDefault', goal }, token);
-  },
+  remove: (token, goal) => post({ action: 'delete', goal }, token),
+  setDefault: (token, goal) => post({ action: 'setDefault', goal }, token),
   upload: (token, kind, file) => {
     const form = new FormData();
     form.append('action', 'upload');
@@ -249,290 +390,54 @@ const realApi: Api = {
     form.append('file', file);
     return request({ method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
   },
+  report: (token, goal, from, to) => post({ action: 'report', goal, from, to }, token),
+  me: (token) => post({ action: 'me' }, token),
+  changePassword: (token, current, password) => post({ action: 'changePassword', current, password }, token),
+  inviteInfo: (invite) => post({ action: 'inviteInfo', token: invite }),
+  acceptInvite: (invite, password) => post({ action: 'acceptInvite', token: invite, password }),
+  listUsers: (token) => post({ action: 'listUsers' }, token),
+  saveUser: (token, user) => post({ action: 'saveUser', ...user }, token),
+  inviteUser: (token, id) => post({ action: 'inviteUser', id }, token),
+  deleteUser: (token, id) => post({ action: 'deleteUser', id }, token),
+  listClients: (token) => post({ action: 'listClients' }, token),
+  saveClient: (token, client) => post({ action: 'saveClient', ...client }, token),
+  deleteClient: (token, id) => post({ action: 'deleteClient', id }, token),
+  archive: (token, goal, archived) => post({ action: 'archive', goal, archived }, token),
+  restore: (token, goal) => post({ action: 'restore', goal }, token),
+  purge: (token, goal) => post({ action: 'purge', goal }, token),
+  revisions: (token, goal) => post({ action: 'revisions', goal }, token),
+  revision: (token, goal, id) => post({ action: 'revision', goal, id }, token),
+  activity: (token) => post({ action: 'activity' }, token),
+  feedbackList: ({ token, ...access }) => post({ action: 'feedbackList', ...access }, token),
+  feedback: ({ token, ...access }, input) => post({ action: 'feedback', ...access, ...input }, token),
+  resolveFeedback: (token, id, resolved) => post({ action: 'resolveFeedback', id, resolved }, token),
 };
 
-// ---------------------------------------------------------------------------
-// Development stand-in (Vite dev server / AI Studio preview, where PHP isn't
-// running). Mirrors the PHP semantics in localStorage. Never used in production.
-// ---------------------------------------------------------------------------
-interface DevGoal {
-  config: unknown;
-  score: number;
-  target: number;
-  updatedAt: number;
-  scoreUpdatedAt: number;
-  editorPassword: string | null;
-  draft: { config: unknown; target: number } | null;
-  draftToken: string;
-  published: boolean;
-}
-interface DevDb {
-  goals: Record<string, DevGoal>;
-  aliases: Record<string, string>;
-  log: (HistoryEntry & { slug: string })[];
-  defaultGoal: string | null;
-  platform?: PlatformProfile;
-}
-const DEV_KEY = 'goal_platform_dev_db_v2';
-const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
-const now = () => Math.floor(Date.now() / 1000);
+let devApi: Api | null = null;
 
-function devDb(): DevDb {
-  try {
-    const db = JSON.parse(localStorage.getItem(DEV_KEY) ?? 'null');
-    if (db?.goals) return db;
-  } catch { /* ignore */ }
-  return {
-    goals: {
-      kiyan: { config: null, score: 0, target: DEFAULT_TARGET, updatedAt: now(), scoreUpdatedAt: now(), editorPassword: null, draft: null, draftToken: 'dev-kiyan', published: true },
-    },
-    aliases: {},
-    log: [],
-    defaultGoal: 'kiyan',
-  };
-}
-const devSave = (db: DevDb) => localStorage.setItem(DEV_KEY, JSON.stringify(db));
-const devResolve = (db: DevDb, slug: string | null) => {
-  const key = slug && db.goals[slug] ? slug : slug ? db.aliases[slug] : db.defaultGoal;
-  if (!key || !db.goals[key]) throw new ApiError('not_found', 404);
-  return key;
-};
-const devPublic = (slug: string, g: DevGoal, draft = false): GoalPayload => ({
-  slug,
-  config: draft && g.draft ? g.draft.config : g.config,
-  score: g.score,
-  target: draft && g.draft ? g.draft.target : g.target,
-  updatedAt: g.updatedAt,
-  scoreUpdatedAt: g.scoreUpdatedAt,
-  isDraft: draft,
-});
-const devStudio = (slug: string, g: DevGoal): StudioGoal => ({
-  ...devPublic(slug, g),
-  draft: g.draft,
-  draftToken: g.draftToken,
-  published: g.published,
-  hasEditorPassword: !!g.editorPassword,
-});
-const devAuth = (token: string) => {
-  if (!token.startsWith('dev-')) throw new ApiError('unauthorized', 401);
-};
-const devLog = (db: DevDb, slug: string, kind: HistoryEntry['kind'], oldScore: number, newScore: number, note: string | null) => {
-  const id = (db.log.at(-1)?.id ?? 0) + 1;
-  db.log.push({ id, slug, kind, oldScore, newScore, actor: 'platform', note, reverted: false, at: now() });
-  return id;
-};
-
-const devApi: Api = {
-  async getGoal(slug, _signal, draftToken) {
-    const db = devDb();
-    const key = devResolve(db, slug);
-    const g = db.goals[key];
-    const previewing = !!draftToken && draftToken === g.draftToken;
-    if (!g.published && !previewing) throw new ApiError('not_found', 404);
-    return { ...devPublic(key, g, previewing), platform: db.platform ?? EMPTY_PROFILE };
-  },
-  async getPlatform() {
-    return devDb().platform ?? EMPTY_PROFILE;
-  },
-  async savePlatform(token, profile) {
-    devAuth(token);
-    const db = devDb();
-    db.platform = { ...profile, contacts: profile.contacts.filter((c) => c.value.trim()).slice(0, 12) };
-    devSave(db);
-    return db.platform;
-  },
-  async login(password) {
-    if (!password) throw new ApiError('invalid_password', 401);
-    return { token: 'dev-platform', expiresAt: now() + 43_200, scope: 'platform' };
-  },
-  async updateScore(token, slug, update) {
-    devAuth(token);
-    const db = devDb();
-    const key = devResolve(db, slug);
-    const g = db.goals[key];
-    const old = g.score;
-    const target = update.mode === 'set' && update.target !== undefined ? update.target : g.target;
-    let next: number;
-    if (update.mode === 'add') next = old + update.amount;
-    else {
-      if (update.expectedScore !== undefined && update.expectedScore !== old) throw new ApiError('score_changed', 409, { current: old });
-      next = update.score;
-    }
-    if (next < 0) throw new ApiError('below_zero', 400, { current: old });
-    if (next > target) throw new ApiError('score_exceeds_target', 400, { current: old });
-    g.target = target;
-    let entryId: number | null = null;
-    if (next !== old) {
-      g.score = next;
-      g.scoreUpdatedAt = now();
-      entryId = devLog(db, key, update.mode, old, next, update.note?.trim() || null);
-    }
-    devSave(db);
-    return { ...devPublic(key, g), entryId };
-  },
-  async history(token, slug) {
-    devAuth(token);
-    const db = devDb();
-    const key = devResolve(db, slug);
-    const entries = db.log.filter((e) => e.slug === key).reverse().slice(0, 30);
-    const latest = entries[0];
-    const undoableId = latest && latest.kind !== 'undo' && !latest.reverted && latest.newScore === db.goals[key].score ? latest.id : null;
-    return { entries, undoableId };
-  },
-  async undo(token, slug, entryId) {
-    const { undoableId } = await devApi.history(token, slug);
-    if (undoableId !== entryId) throw new ApiError('cannot_undo', 409);
-    const db = devDb();
-    const key = devResolve(db, slug);
-    const entry = db.log.find((e) => e.id === entryId)!;
-    entry.reverted = true;
-    const g = db.goals[key];
-    devLog(db, key, 'undo', g.score, entry.oldScore, `#${entryId}`);
-    g.score = entry.oldScore;
-    g.scoreUpdatedAt = now();
-    devSave(db);
-    return devPublic(key, g);
-  },
-  async list(token) {
-    devAuth(token);
-    const db = devDb();
-    const goals = Object.entries(db.goals)
-      .map(([slug, g]) => ({
-        slug,
-        name: ((g.draft?.config ?? g.config) as { name?: string } | null)?.name ?? null,
-        score: g.score,
-        target: g.target,
-        updatedAt: g.updatedAt,
-        scoreUpdatedAt: g.scoreUpdatedAt,
-        hasEditorPassword: !!g.editorPassword,
-        hasDraft: !!g.draft,
-        published: g.published,
-      }))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-    return { goals, defaultGoal: db.defaultGoal, platform: db.platform ?? EMPTY_PROFILE };
-  },
-  async getForEdit(token, slug) {
-    devAuth(token);
-    const db = devDb();
-    const key = devResolve(db, slug);
-    return devStudio(key, db.goals[key]);
-  },
-  async save(token, input) {
-    devAuth(token);
-    const db = devDb();
-    if (!SLUG.test(input.slug)) throw new ApiError('invalid_slug', 400);
-    const existing = input.originalSlug ? db.goals[input.originalSlug] : undefined;
-    if (input.originalSlug && !existing) throw new ApiError('not_found', 404);
-    if (input.slug !== input.originalSlug && db.goals[input.slug]) throw new ApiError('slug_taken', 409);
-    const oldScore = existing?.score ?? 0;
-    let score = oldScore;
-    if (input.score !== undefined) {
-      if (existing && input.expectedScore !== undefined && input.expectedScore !== oldScore) throw new ApiError('score_changed', 409, { current: oldScore });
-      score = input.score;
-    }
-    const liveTarget = existing && !input.publish ? existing.target : input.target;
-    if (score > liveTarget) throw new ApiError('score_exceeds_target', 400, { current: oldScore });
-    let editorPassword = existing?.editorPassword ?? null;
-    if (input.editorPassword === null) editorPassword = null;
-    else if (input.editorPassword) {
-      if (input.editorPassword.length < 6) throw new ApiError('weak_password', 400);
-      editorPassword = input.editorPassword;
-    }
-    const goal: DevGoal = input.publish
-      ? { ...(existing as DevGoal), config: input.config, target: input.target, draft: null, published: true }
-      : {
-          ...(existing as DevGoal),
-          config: existing ? existing.config : input.config,
-          target: existing ? existing.target : input.target,
-          draft: { config: input.config, target: input.target },
-          published: existing?.published ?? false,
-        };
-    Object.assign(goal, {
-      score,
-      editorPassword,
-      updatedAt: now(),
-      scoreUpdatedAt: score !== oldScore ? now() : existing?.scoreUpdatedAt ?? now(),
-      draftToken: existing?.draftToken ?? `dev-${Math.random().toString(36).slice(2)}`,
-    });
-    if (input.originalSlug && input.originalSlug !== input.slug) {
-      delete db.goals[input.originalSlug];
-      for (const k of Object.keys(db.aliases)) if (db.aliases[k] === input.originalSlug) db.aliases[k] = input.slug;
-      db.aliases[input.originalSlug] = input.slug;
-      db.log.forEach((e) => e.slug === input.originalSlug && (e.slug = input.slug));
-      if (db.defaultGoal === input.originalSlug) db.defaultGoal = input.slug;
-    }
-    delete db.aliases[input.slug];
-    db.goals[input.slug] = goal;
-    if (score !== oldScore) devLog(db, input.slug, 'set', oldScore, score, 'studio');
-    if (goal.published) db.defaultGoal ??= input.slug;
-    devSave(db);
-    return devStudio(input.slug, goal);
-  },
-  async discardDraft(token, slug) {
-    devAuth(token);
-    const db = devDb();
-    const key = devResolve(db, slug);
-    db.goals[key].draft = null;
-    devSave(db);
-    return devStudio(key, db.goals[key]);
-  },
-  async remove(token, slug) {
-    devAuth(token);
-    const db = devDb();
-    delete db.goals[slug];
-    db.log = db.log.filter((e) => e.slug !== slug);
-    for (const k of Object.keys(db.aliases)) if (db.aliases[k] === slug) delete db.aliases[k];
-    if (db.defaultGoal === slug) db.defaultGoal = Object.keys(db.goals).find((k) => db.goals[k].published) ?? null;
-    devSave(db);
-  },
-  async setDefault(token, slug) {
-    devAuth(token);
-    const db = devDb();
-    if (!db.goals[slug]?.published) throw new ApiError('not_found', 404);
-    db.defaultGoal = slug;
-    devSave(db);
-  },
-  async upload(token, _kind, file) {
-    devAuth(token);
-    // No server to store files: keep it in memory for this browser session.
-    return { url: URL.createObjectURL(file) };
-  },
-};
-
-let useDevApi = false;
-
+/** In development without PHP, falls back to a stand-in that keeps everything in this browser. */
 async function withFallback<T>(call: (api: Api) => Promise<T>): Promise<T> {
-  if (useDevApi) return call(devApi);
+  if (devApi) return call(devApi);
   try {
     return await call(realApi);
   } catch (err) {
     if (import.meta.env.DEV && err instanceof ApiError && err.code === 'unavailable') {
       console.info('[api] PHP backend not reachable — using local dev storage.');
-      useDevApi = true;
+      devApi = (await import('./devApi')).devApi;
       return call(devApi);
     }
     throw err;
   }
 }
 
-export const isDevStorage = () => useDevApi;
+export const isDevStorage = () => devApi !== null;
 
-export const api: Api = {
-  getGoal: (slug, signal, draftToken) => withFallback((a) => a.getGoal(slug, signal, draftToken)),
-  login: (password, goal, remember) => withFallback((a) => a.login(password, goal, remember)),
-  updateScore: (token, goal, update) => withFallback((a) => a.updateScore(token, goal, update)),
-  history: (token, goal) => withFallback((a) => a.history(token, goal)),
-  undo: (token, goal, entryId) => withFallback((a) => a.undo(token, goal, entryId)),
-  list: (token) => withFallback((a) => a.list(token)),
-  getPlatform: () => withFallback((a) => a.getPlatform()),
-  savePlatform: (token, profile) => withFallback((a) => a.savePlatform(token, profile)),
-  getForEdit: (token, goal) => withFallback((a) => a.getForEdit(token, goal)),
-  save: (token, input) => withFallback((a) => a.save(token, input)),
-  discardDraft: (token, goal) => withFallback((a) => a.discardDraft(token, goal)),
-  remove: (token, goal) => withFallback((a) => a.remove(token, goal)),
-  setDefault: (token, goal) => withFallback((a) => a.setDefault(token, goal)),
-  upload: (token, kind, file) => withFallback((a) => a.upload(token, kind, file)),
-};
+export const api = new Proxy(realApi, {
+  get:
+    (_, method: keyof Api) =>
+    (...args: unknown[]) =>
+      withFallback((a) => (a[method] as (...x: unknown[]) => Promise<unknown>)(...args)),
+});
 
 // ---------------------------------------------------------------------------
 // Token storage. "Remember me" keeps the token in localStorage (survives new

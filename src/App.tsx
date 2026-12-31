@@ -9,7 +9,7 @@ import { setPlatformProfile } from './lib/platform';
 import Credit from './components/Credit';
 import { isLang, type Lang } from './lib/format';
 import { canEditOnThisDevice } from './lib/api';
-import { hrefFor, navigate, useRoute } from './router';
+import { absoluteUrl, goalUrl, hrefFor, navigate, useRoute } from './router';
 import GoalPage from './page/GoalPage';
 import { CHROME } from './page/chrome';
 import PreviewHost from './page/PreviewHost';
@@ -56,7 +56,7 @@ function Notice({ config, mode, title, hint, action }: { config: GoalConfig; mod
   );
 }
 
-function GoalRoute({ slug, edit }: { slug: string | null; edit: boolean }) {
+function GoalRoute({ slug, edit, tv }: { slug: string | null; edit: boolean; tv: boolean }) {
   const draftToken = useMemo(() => new URLSearchParams(window.location.search).get('draft'), []);
   const { goal, status, connectionError, mutate, refresh } = useGoal(slug, draftToken);
   // Re-normalize only when the stored config actually changes (not on every score poll).
@@ -132,6 +132,16 @@ function GoalRoute({ slug, edit }: { slug: string | null; edit: boolean }) {
       connectionError={connectionError}
       scoreUpdatedAt={goal.scoreUpdatedAt}
       isDraft={goal.isDraft}
+      teamScores={goal.teams}
+      trend={goal.trend}
+      milestoneKey={goal.isDraft ? undefined : `goal_milestone_${goal.slug}`}
+      tv={tv}
+      onExitTv={() => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+        navigate({ ...goalRoute, edit: false });
+      }}
+      share={goal.isDraft ? undefined : { url: goalUrl(goal.slug), tvUrl: absoluteUrl({ ...goalRoute, edit: false, tv: true }), slug: goal.slug }}
+      review={goal.isDraft && draftToken ? { goal: goal.slug, draft: draftToken, revision: goal.revision ?? 0 } : undefined}
       onLangChange={(next) => {
         setLangOverride(next);
         const url = new URL(window.location.href);
@@ -148,7 +158,7 @@ export default function App() {
 
   if (route.kind === 'preview') return <PreviewHost />;
   if (route.kind === 'goal') {
-    return <GoalRoute key={`${route.slug}`} slug={route.slug} edit={route.edit} />;
+    return <GoalRoute key={`${route.slug}`} slug={route.slug} edit={route.edit} tv={!!route.tv} />;
   }
   return (
     <Suspense fallback={<div className="min-h-[100dvh]" />}>

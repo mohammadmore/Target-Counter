@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Loader2, Upload, X } from 'lucide-react';
+import { ArrowRight, Copy, Loader2, Upload, X } from 'lucide-react';
 import { api, messageFor } from '../lib/api';
 import { assetUrl } from '../goal/theme';
 
@@ -163,5 +163,70 @@ export function UploadField({
       />
       {error && <p className="text-xs text-st-danger">{error}</p>}
     </div>
+  );
+}
+
+/** Modal dialog (Escape and a click outside close it). */
+export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onPointerDown={(e) => e.target === ref.current && ref.current?.close()}
+      className={`m-auto bg-transparent p-4 w-full ${wide ? 'max-w-2xl' : 'max-w-md'} text-st-fg backdrop:bg-black/60 backdrop:backdrop-blur-sm`}
+      aria-label={title}
+    >
+      <div className="glass-strong rounded-3xl p-5 space-y-4 max-h-[88dvh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-bold">{title}</h2>
+          <button type="button" onClick={() => ref.current?.close()} className="p-2 -m-2 text-st-muted hover:text-st-fg" aria-label="بستن">
+            <X size={18} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export function PageHeader({ title, description, onBack, children }: { title: string; description?: string; onBack: () => void; children?: ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <button type="button" className={`${buttonClass.ghost} !px-2.5`} onClick={onBack} aria-label="بازگشت به داشبورد">
+          <ArrowRight size={16} />
+        </button>
+        <div className="min-w-0">
+          <h1 className="text-xl font-extrabold text-aurora truncate">{title}</h1>
+          {description && <p className="text-xs text-st-muted mt-0.5">{description}</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </header>
+  );
+}
+
+/** Copies text; where the browser refuses (no https), shows it for manual copying. */
+export function CopyButton({ text, label, className = '' }: { text: string; label: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className={`${buttonClass.ghost} !py-1.5 ${className}`}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          window.prompt('کپی کنید:', text);
+        }
+      }}
+    >
+      <Copy size={14} />
+      {copied ? 'کپی شد' : label}
+    </button>
   );
 }

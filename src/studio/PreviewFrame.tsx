@@ -113,12 +113,14 @@ export default function PreviewFrame({
 
       <label className="flex items-center gap-3 text-xs text-st-muted">
         <span className="shrink-0">پیشرفت آزمایشی</span>
-        <input type="range" min={0} max={100} value={percent} onChange={(e) => setPercent(Number(e.target.value))} className="flex-1 accent-fuchsia-500" />
+        <input type="range" min={0} max={130} value={percent} onChange={(e) => setPercent(Number(e.target.value))} className="flex-1 accent-fuchsia-500" />
         <span className="w-10 text-st-fg/85 font-mono" dir="ltr">
           {formatNumber(percent, 'fa')}%
         </span>
       </label>
-      {percent === 100 && config.features.celebration && <p className="text-[0.7rem] text-st-accent -mt-1">حالت جشن رسیدن به هدف نمایش داده می‌شود.</p>}
+      {percent >= 100 && config.features.celebration && <p className="text-[0.7rem] text-st-accent -mt-1">حالت جشن رسیدن به هدف نمایش داده می‌شود.</p>}
+
+      {(config.features.trend || (config.features.teams && config.teams.length > 0)) && <p className="text-[0.7rem] text-st-muted -mt-1">اعداد نمودار روند و سهم تیم‌ها در این پیش‌نمایش نمونه است.</p>}
 
       <div ref={boxRef} className="w-full flex-1 min-h-0">
         <div dir="ltr" className="mx-auto rounded-[26px] border-[5px] border-st-line/15 bg-black overflow-hidden shadow-[0_30px_80px_-20px_rgba(124,58,237,0.65),0_0_0_1px_rgba(255,255,255,0.08)]" style={{ width: d.width * scale + 8, height: d.height * scale + 8 }}>

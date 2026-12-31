@@ -9,7 +9,7 @@ const PATH = 'M 22 172 C 110 172, 92 98, 170 102 S 248 34, 318 34';
 type Point = { x: number; y: number };
 
 /** A road with checkpoints; the team marker travels along it. */
-export default function JourneyViz({ ratio, target, lang, label, config, compact }: VizProps) {
+export default function JourneyViz({ ratio, progress, target, lang, label, config, compact }: VizProps) {
   const pathRef = useRef<SVGPathElement>(null);
   const [length, setLength] = useState(0);
   const shown = useEntrance(ratio);
@@ -97,7 +97,7 @@ export default function JourneyViz({ ratio, target, lang, label, config, compact
           })}
       </svg>
       <div className="mt-2">
-        <PercentReadout ratio={ratio} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
+        <PercentReadout ratio={progress} lang={lang} label={label} size={compact ? 'md' : 'lg'} />
       </div>
     </div>
   );

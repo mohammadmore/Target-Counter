@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from 'react';
-import { AlertTriangle, Check, Copy, Info, RotateCcw, Wand2 } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Info, Plus, RotateCcw, Save, Trash2, Wand2 } from 'lucide-react';
 import type { ColorMode, GoalConfig, GoalTexts, Lang, VizType } from '../goal/types';
 import { DEFAULT_TEXTS, FONTS, LANG_NAMES, PALETTES, PALETTE_FIELDS, TEXT_FIELDS } from '../goal/presets';
 import { vizLabelFor } from '../goal/labels';
@@ -8,6 +8,13 @@ import { LANGS, dirOf, formatNumber } from '../lib/format';
 import { contrastIssues, deriveCounterpart, fixContrast, paletteLabel, untranslatedFields } from '../goal/quality';
 import NumberInput from '../components/NumberInput';
 import { goalUrl } from '../router';
+import type { Client } from '../lib/api';
+import { applyBrand } from '../goal/brand';
+import { MAX_TEAMS } from '../goal/normalize';
+import { TEMPLATES } from '../goal/templates';
+import { daysBetween } from '../lib/calendar';
+import DayPicker from './DayPicker';
+import ShareImage from './ShareImage';
 import { MAX_VALUE } from '../config';
 import { VISUALIZATIONS } from '../viz';
 import { ColorInput, Field, Section, Segmented, Toggle, UploadField, buttonClass, inputClass } from './ui';
@@ -27,6 +34,11 @@ export interface Draft {
   editorPassword: string;
   removeEditorPassword: boolean;
   hasEditorPassword: boolean;
+  /** A new editor password is waiting in the saved draft. */
+  passwordPending: boolean;
+  clientId: number | null;
+  /** Design revision the edit is based on. */
+  revision: number;
 }
 
 export interface StepProps {
@@ -37,6 +49,9 @@ export interface StepProps {
   /** Which colour mode the wizard is previewing / editing. */
   previewMode: ColorMode;
   setPreviewMode: (m: ColorMode) => void;
+  clients: Client[];
+  /** Stores the current look as the client's brand. */
+  saveBrand: () => Promise<void>;
 }
 
 /** Modes a goal actually uses (both when the visitor can switch). */
@@ -46,20 +61,23 @@ export const MODE_NAMES: Record<ColorMode, string> = { dark: 'تیره', light: 
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 export function validateBasics(d: Draft) {
-  const errors: Partial<Record<'name' | 'slug' | 'target' | 'score', string>> = {};
+  const errors: Partial<Record<'name' | 'slug' | 'target' | 'score' | 'schedule' | 'teams', string>> = {};
   const { target, score } = d;
   if (!d.config.name.trim()) errors.name = 'یک نام برای این صفحه بنویسید.';
   if (!SLUG_PATTERN.test(d.slug)) errors.slug = 'فقط حروف کوچک انگلیسی، عدد و خط تیره (حداقل ۱ و حداکثر ۴۸ کاراکتر).';
   if (target === null || target < 1 || target > MAX_VALUE) errors.target = 'هدف باید یک عدد صحیح بزرگ‌تر از صفر باشد.';
   if (score === null || score > MAX_VALUE) errors.score = 'مقدار فعلی باید یک عدد صحیح باشد.';
-  else if (target !== null && score > target) errors.score = 'مقدار فعلی نمی‌تواند از هدف بیشتر باشد.';
+  const { start, end } = d.config.schedule;
+  if (start && !end) errors.schedule = 'روز پایان را هم انتخاب کنید.';
+  else if (start && end && daysBetween(start, end) < 0) errors.schedule = 'روز پایان باید بعد از روز شروع باشد.';
+  if (d.config.teams.some((t) => !t.name.trim())) errors.teams = 'برای هر تیم یک نام بنویسید یا ردیف خالی را حذف کنید.';
   return errors;
 }
 
 // ---------------------------------------------------------------------------
 // 1. Basics
 // ---------------------------------------------------------------------------
-export function BasicsStep({ draft, setDraft, patch }: StepProps) {
+export function BasicsStep({ draft, setDraft, patch, clients }: StepProps) {
   const errors = validateBasics(draft);
   const { config } = draft;
   const renaming = !!draft.originalSlug && draft.published && draft.slug !== draft.originalSlug;
@@ -72,8 +90,64 @@ export function BasicsStep({ draft, setDraft, patch }: StepProps) {
       if (!c.languages.includes(c.defaultLang)) c.defaultLang = c.languages[0];
     });
 
+  const client = clients.find((c) => c.id === draft.clientId);
+  const useTemplate = (id: string) =>
+    patch((c) => {
+      const t = TEMPLATES.find((x) => x.id === id)!;
+      const palette = PALETTES.find((p) => p.id === t.paletteId)!;
+      c.visualization.type = t.viz;
+      if (!client?.brand) {
+        c.theme.paletteId = palette.id;
+        c.theme.palettes = { dark: { ...palette.dark }, light: { ...palette.light } };
+      }
+      c.features = { ...c.features, trend: false, ...t.features };
+      for (const l of LANGS) c.texts[l] = { ...DEFAULT_TEXTS[l], ...t.texts[l] };
+      c.name = t.name;
+    });
+
   return (
     <div className="space-y-4">
+      {!draft.originalSlug && (
+        <Section title="شروع از یک قالب" description="متن، سبک و رنگ آماده برای کاربردهای رایج؛ بعداً همه‌چیز قابل تغییر است. می‌توانید از این بخش بگذرید.">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {TEMPLATES.map((t) => (
+              <button key={t.id} type="button" onClick={() => useTemplate(t.id)} className={`glass-soft rounded-xl p-3 text-start ${config.name === t.name ? 'selected-aurora' : 'hover:border-st-line/30'}`}>
+                <b className="block text-sm">{t.name}</b>
+                <span className="text-[0.7rem] text-st-muted">{t.description}</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {clients.length > 0 && (
+        <Section title="مشتری" description="افراد این مشتری صفحه را در پنل خودشان می‌بینند.">
+          <select
+            className={inputClass}
+            aria-label="مشتری"
+            value={draft.clientId ?? ''}
+            onChange={(e) => {
+              const id = Number(e.target.value) || null;
+              const brand = clients.find((c) => c.id === id)?.brand;
+              // A new page starts in the client's look; an existing design is never changed silently.
+              setDraft((d) => ({ ...d, clientId: id, config: !d.originalSlug && brand ? applyBrand(d.config, brand) : d.config }));
+            }}
+          >
+            <option value="">بدون مشتری</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {client?.brand ? (
+            <button type="button" className={`${buttonClass.ghost} !text-xs`} onClick={() => setDraft((d) => ({ ...d, config: applyBrand(d.config, client.brand) }))}>
+              <Wand2 size={14} /> اعمال رنگ، فونت و لوگوی «{client.name}»
+            </button>
+          ) : null}
+        </Section>
+      )}
+
       <Section title="هدف" description="نام داخلی برای پیدا کردن صفحه در داشبورد؛ تیتر نمایشی را در مرحله‌ی «متن‌ها» تنظیم کنید.">
         <Field label="نام صفحه" error={errors.name}>
           <input className={inputClass} value={config.name} onChange={(e) => patch((c) => void (c.name = e.target.value))} placeholder="مثلاً فروش فصل پاییز" />
@@ -85,7 +159,7 @@ export function BasicsStep({ draft, setDraft, patch }: StepProps) {
           <Field
             label={draft.originalSlug ? 'مقدار فعلی' : 'مقدار شروع'}
             error={errors.score}
-            hint={draft.originalSlug ? 'ثبت روزانه را از «ثبت امتیاز» انجام دهید؛ این فیلد فقط برای اصلاح دستی است.' : undefined}
+            hint={draft.originalSlug ? 'ثبت روزانه را از «ثبت امتیاز» انجام دهید. اصلاح این عدد با هر ذخیره‌ای، حتی پیش‌نویس، همان لحظه اعمال می‌شود.' : undefined}
           >
             <NumberInput className={inputClass} lang="fa" value={draft.score} onChange={(v) => setDraft((d) => ({ ...d, score: v, scoreTouched: true }))} />
           </Field>
@@ -106,7 +180,7 @@ export function BasicsStep({ draft, setDraft, patch }: StepProps) {
         {renaming && (
           <p className="flex gap-2 text-xs text-st-info bg-sky-400/10 border border-sky-300/30 rounded-xl p-2.5 leading-relaxed">
             <Info size={14} className="shrink-0 mt-0.5" />
-            لینک قبلی (<span dir="ltr" className="font-mono">?g={draft.originalSlug}</span>) بعد از ذخیره هم کار می‌کند و خودکار به آدرس جدید می‌رود.
+            لینک قبلی (<span dir="ltr" className="font-mono">?g={draft.originalSlug}</span>) بعد از انتشار هم کار می‌کند و خودکار به آدرس جدید می‌رود. تا انتشار، آدرس عوض نمی‌شود.
           </p>
         )}
       </Section>
@@ -133,6 +207,57 @@ export function BasicsStep({ draft, setDraft, patch }: StepProps) {
             <Segmented value={config.defaultLang} options={config.languages.map((l) => ({ value: l, label: LANG_NAMES[l] }))} onChange={(l) => patch((c) => void (c.defaultLang = l))} />
           </Field>
         )}
+      </Section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Deadline and teams
+// ---------------------------------------------------------------------------
+export function PlanStep({ draft, patch }: StepProps) {
+  const errors = validateBasics(draft);
+  const { schedule, teams } = draft.config;
+  const setTeam = (i: number, change: Partial<(typeof teams)[number]>) => patch((c) => void (c.teams[i] = { ...c.teams[i], ...change }));
+
+  return (
+    <div className="space-y-4">
+      <Section title="مهلت (اختیاری)" description="با تعیین روز پایان، صفحه روزهای مانده را نشان می‌دهد. اگر روز شروع را هم بدهید، جلوتر یا عقب‌تر بودن از برنامه هم حساب می‌شود.">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-st-fg/85">روز شروع</span>
+            <DayPicker label="روز شروع" value={schedule.start} onChange={(d) => patch((c) => void (c.schedule.start = d))} />
+          </div>
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-st-fg/85">روز پایان</span>
+            <DayPicker label="روز پایان" value={schedule.end} onChange={(d) => patch((c) => void (c.schedule.end = d))} />
+          </div>
+        </div>
+        {errors.schedule && <p className="text-xs text-st-danger">{errors.schedule}</p>}
+      </Section>
+
+      <Section title="تیم‌ها یا شعبه‌ها (اختیاری)" description="هنگام ثبت امتیاز، تیم انتخاب می‌شود و سهم هر تیم روی صفحه می‌آید. هدف هر تیم اختیاری است.">
+        <ul className="space-y-2">
+          {teams.map((t, i) => (
+            <li key={t.id} className="flex items-center gap-2">
+              <input className={`${inputClass} flex-1 min-w-0`} value={t.name} maxLength={60} placeholder="نام تیم" aria-label={`نام تیم ${i + 1}`} onChange={(e) => setTeam(i, { name: e.target.value })} />
+              <NumberInput className={`${inputClass} !w-36`} lang="fa" value={t.target || null} placeholder="هدف" aria-label={`هدف تیم ${i + 1}`} onChange={(v) => setTeam(i, { target: v ?? 0 })} />
+              <button type="button" className="p-2 text-st-muted hover:text-st-danger" aria-label={`حذف تیم ${t.name}`} onClick={() => patch((c) => void c.teams.splice(i, 1))}>
+                <Trash2 size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {errors.teams && <p className="text-xs text-st-danger">{errors.teams}</p>}
+        <button
+          type="button"
+          className={buttonClass.ghost}
+          disabled={teams.length >= MAX_TEAMS}
+          onClick={() => patch((c) => void c.teams.push({ id: Math.random().toString(36).slice(2, 10), name: '', target: 0 }))}
+        >
+          <Plus size={16} /> افزودن تیم
+        </button>
+        {draft.originalSlug && teams.length > 0 && <p className="text-xs text-st-muted">با حذف یک تیم، امتیازش در جمع کل می‌ماند و در ردیف «بدون تیم» نمایش داده می‌شود.</p>}
       </Section>
     </div>
   );
@@ -169,7 +294,7 @@ export function StyleStep({ draft, patch, previewMode }: StepProps) {
                 <div className="absolute inset-0 bg-glow opacity-80" />
                 <div className="absolute left-1/2 top-1/2 w-[380px]" style={{ transform: 'translate(-50%, -50%) scale(0.46)' }}>
                   <Suspense fallback={null}>
-                    <Viz compact score={sampleTarget * 0.62} target={sampleTarget} ratio={0.62} lang={lang} config={config} label={vizLabelFor(config, lang, v.id)} />
+                    <Viz compact score={sampleTarget * 0.62} target={sampleTarget} ratio={0.62} progress={0.62} lang={lang} config={config} label={vizLabelFor(config, lang, v.id)} />
                   </Suspense>
                 </div>
               </div>
@@ -225,8 +350,10 @@ export function StyleStep({ draft, patch, previewMode }: StepProps) {
 // ---------------------------------------------------------------------------
 // 3. Appearance
 // ---------------------------------------------------------------------------
-export function AppearanceStep({ draft, patch, token, previewMode, setPreviewMode }: StepProps) {
+export function AppearanceStep({ draft, patch, token, previewMode, setPreviewMode, clients, saveBrand }: StepProps) {
   const { config } = draft;
+  const client = clients.find((c) => c.id === draft.clientId);
+  const [brandState, setBrandState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const modes = activeModes(config);
   const editMode = resolveMode(config, previewMode);
   const palette = config.theme.palettes[editMode];
@@ -458,6 +585,30 @@ export function AppearanceStep({ draft, patch, token, previewMode, setPreviewMod
           <Toggle checked={config.logoPlacements.favicon} onChange={(v) => patch((c) => void (c.logoPlacements.favicon = v))} label="آیکن تب مرورگر" />
         </div>
       </Section>
+
+      <Section title="تصویر لینک" description="وقتی لینک صفحه در تلگرام یا واتساپ فرستاده می‌شود، این تصویر کنار عنوان می‌آید. اندازهٔ مناسب ۱۲۰۰×۶۳۰ است. اگر خالی بماند تصویر عمومی نمایش داده می‌شود.">
+        <ShareImage config={config} target={draft.target || 0} token={token} onChange={(url) => patch((c) => void (c.shareImage = url))} />
+      </Section>
+
+      {client && (
+        <Section title={`برند «${client.name}»`} description="رنگ، فونت، لوگو و پس‌زمینهٔ همین صفحه برای این مشتری ذخیره می‌شود تا صفحه‌های بعدی‌اش با همین ظاهر شروع شوند. صفحه‌های قبلی تغییر نمی‌کنند.">
+          <button
+            type="button"
+            className={buttonClass.ghost}
+            disabled={brandState === 'saving'}
+            onClick={async () => {
+              setBrandState('saving');
+              await saveBrand().then(
+                () => setBrandState('saved'),
+                () => setBrandState('idle'),
+              );
+            }}
+          >
+            {brandState === 'saved' ? <Check size={16} /> : <Save size={16} />}
+            {brandState === 'saved' ? 'ذخیره شد' : 'ذخیرهٔ این ظاهر برای مشتری'}
+          </button>
+        </Section>
+      )}
     </div>
   );
 }
@@ -535,9 +686,14 @@ export function FeaturesStep({ draft, setDraft, patch }: StepProps) {
   return (
     <div className="space-y-4">
       <Section title="امکانات صفحه">
-        <Toggle checked={f.stats} onChange={(v) => set('stats', v)} label="کارت‌های «ثبت‌شده» و «مانده»" description="دو عدد خلاصه زیر نمودار" />
-        <Toggle checked={f.celebration} onChange={(v) => set('celebration', v)} label="صفحه‌ی جشن رسیدن به هدف" description="وقتی مقدار به هدف برسد، متن جشن جایگزین نمودار می‌شود" />
-        {f.celebration && <Toggle checked={f.confetti} onChange={(v) => set('confetti', v)} label="بارش کاغذ رنگی در جشن" />}
+        <Toggle checked={f.stats} onChange={(v) => set('stats', v)} label="کارت‌های «ثبت‌شده» و «هدف»" description="دو عدد خلاصه زیر نمودار" />
+        <Toggle checked={f.celebration} onChange={(v) => set('celebration', v)} label="جشن رسیدن به هدف" description="وقتی مقدار به هدف برسد، متن جشن بالای نمودار نمایش داده می‌شود" />
+        <Toggle checked={f.milestones} onChange={(v) => set('milestones', v)} label="جشن کوتاه در ۲۵، ۵۰ و ۷۵ درصد" description="وقتی از هر مرحله می‌گذرید چند ثانیه پیام نمایش داده می‌شود" />
+        {(f.celebration || f.milestones) && <Toggle checked={f.confetti} onChange={(v) => set('confetti', v)} label="بارش کاغذ رنگی در جشن" />}
+        <Toggle checked={f.pace} onChange={(v) => set('pace', v)} label="روزهای مانده و سرعت پیشرفت" description="فقط وقتی مهلت تعیین شده باشد" />
+        <Toggle checked={f.teams} onChange={(v) => set('teams', v)} label="سهم تیم‌ها" description="فقط وقتی تیم تعریف شده باشد" />
+        <Toggle checked={f.trend} onChange={(v) => set('trend', v)} label="نمودار روند پیشرفت" description="بعد از دو روز ثبت امتیاز نمایش داده می‌شود" />
+        <Toggle checked={f.share} onChange={(v) => set('share', v)} label="دکمه‌ی اشتراک‌گذاری" description="لینک، QR و نمایش روی تلویزیون" />
         <Toggle checked={f.poster} onChange={(v) => set('poster', v)} label="دکمه‌ی دانلود پوستر" description="ذخیره‌ی تصویر باکیفیت صفحه برای اشتراک در شبکه‌های اجتماعی" />
         <Toggle checked={f.replay} onChange={(v) => set('replay', v)} label="دکمه‌ی پخش دوباره‌ی انیمیشن" />
         <Toggle checked={f.languageSwitch} onChange={(v) => set('languageSwitch', v)} label="دکمه‌ی تغییر زبان" description="فقط وقتی بیش از یک زبان فعال باشد" />
@@ -552,11 +708,12 @@ export function FeaturesStep({ draft, setDraft, patch }: StepProps) {
 
       <Section
         title="رمز ویرایشگر امتیاز"
-        description="با این رمز، مسئول تیم فقط می‌تواند امتیاز همین صفحه را به‌روز کند و به استودیو دسترسی ندارد. بدون رمز ویرایشگر، فقط مدیر پلتفرم امتیاز ثبت می‌کند."
+        description="با این رمز، مسئول تیم فقط می‌تواند امتیاز همین صفحه را به‌روز کند و به استودیو دسترسی ندارد. این رمز بین همهٔ مسئولان مشترک است؛ اگر می‌خواهید هر ثبت نام دقیق داشته باشد، در «کاربران و مشتریان» برای هر نفر حساب بسازید."
       >
+        {draft.passwordPending && <p className="text-xs text-st-info">رمز تازه در پیش‌نویس ذخیره شده و با انتشار فعال می‌شود.</p>}
         {draft.hasEditorPassword && !draft.removeEditorPassword && <p className="text-xs text-st-ok">برای این صفحه رمز ویرایشگر تعریف شده است.</p>}
         {draft.originalSlug && <EditorLink slug={draft.originalSlug} />}
-        <Field label={draft.hasEditorPassword ? 'رمز جدید (خالی = بدون تغییر)' : 'رمز ویرایشگر (اختیاری)'} hint="حداقل ۶ کاراکتر">
+        <Field label={draft.hasEditorPassword ? 'رمز جدید (خالی = بدون تغییر)' : 'رمز ویرایشگر (اختیاری)'} hint={draft.published ? 'حداقل ۶ کاراکتر. با انتشار فعال می‌شود.' : 'حداقل ۶ کاراکتر'}>
           <input
             type="password"
             autoComplete="new-password"

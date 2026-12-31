@@ -59,6 +59,8 @@ export function useGoal(slug: string | null, draftToken: string | null = null) {
     let inFlight = false;
     let failures = 0;
     let first = true;
+    /** What we already have on screen; the server answers "unchanged" while it is current. */
+    let tag: string | undefined;
 
     const schedule = (delay = POLL_INTERVAL_MS) => {
       clearTimeout(timer);
@@ -73,11 +75,11 @@ export function useGoal(slug: string | null, draftToken: string | null = null) {
           return await parseResponse<GoalPayload>(await prefetched);
         } catch (err) {
           // Dev server (no PHP) or a network blip: fall through to the normal path.
-          if (!(err instanceof ApiError) || err.code === 'unavailable') return api.getGoal(slug, signal, draftToken);
+          if (!(err instanceof ApiError) || err.code === 'unavailable') return api.getGoal(slug, signal, draftToken, tag);
           throw err;
         }
       }
-      return api.getGoal(slug, signal, draftToken);
+      return api.getGoal(slug, signal, draftToken, tag);
     }
 
     async function poll() {
@@ -89,17 +91,9 @@ export function useGoal(slug: string | null, draftToken: string | null = null) {
       try {
         const fresh = await fetchOnce(controller.signal);
         if (disposed) return;
-        if (mutationsInFlight.current === 0 && versionAtStart === mutationVersion.current) {
-          setGoal((prev) =>
-            prev &&
-            prev.slug === fresh.slug &&
-            prev.updatedAt === fresh.updatedAt &&
-            prev.score === fresh.score &&
-            prev.target === fresh.target &&
-            prev.isDraft === fresh.isDraft
-              ? prev
-              : fresh,
-          );
+        if (!('unchanged' in fresh) && mutationsInFlight.current === 0 && versionAtStart === mutationVersion.current) {
+          setGoal(fresh);
+          tag = fresh.tag;
         }
         failures = 0;
         setStatus('ready');
@@ -147,7 +141,7 @@ export function useGoal(slug: string | null, draftToken: string | null = null) {
     mutationsInFlight.current++;
     try {
       const saved = await run();
-      setGoal((prev) => ({ ...saved, config: prev?.config ?? saved.config, isDraft: prev?.isDraft ?? false }));
+      setGoal((prev) => ({ ...prev, ...saved, config: prev?.config ?? saved.config, isDraft: prev?.isDraft ?? false }));
       return saved;
     } finally {
       mutationsInFlight.current--;
@@ -157,7 +151,7 @@ export function useGoal(slug: string | null, draftToken: string | null = null) {
 
   /** Re-read immediately (e.g. after a conflict). */
   const refresh = useCallback(async () => {
-    const fresh = await api.getGoal(slug, undefined, draftToken);
+    const fresh = (await api.getGoal(slug, undefined, draftToken)) as GoalPayload; // no "since", so never "unchanged"
     setGoal(fresh);
     return fresh;
   }, [slug, draftToken]);

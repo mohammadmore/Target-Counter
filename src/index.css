@@ -251,7 +251,7 @@
 /* ---------------------------------------------------------------------------
    Studio light mode: same glass system on a pastel aurora
    --------------------------------------------------------------------------- */
-.studio-shell { --studio-overlay: rgba(10, 7, 24, 0.62); }
+.studio-shell { --studio-overlay: rgba(10, 7, 24, 0.62); --studio-solid: #17112f; }
 .studio-shell[data-mode='light'] {
   --color-st-fg: #1e1b4b;
   --color-st-muted: #575389;
@@ -263,6 +263,7 @@
   --color-st-ok: #065f46;
   --color-st-danger: #be123c;
   --studio-overlay: rgba(237, 233, 254, 0.6);
+  --studio-solid: #ffffff;
   color: var(--color-st-fg);
   background: #f3f0ff;
   color-scheme: light;
@@ -302,4 +303,20 @@
 }
 .studio-shell[data-mode='light'] .selected-aurora {
   box-shadow: 0 0 0 1.5px rgba(147, 51, 234, 0.9), 0 0 24px -6px rgba(147, 51, 234, 0.45);
+}
+
+/* Reports are printed (or saved as PDF) in dark text on white paper. */
+@media print {
+  .studio-shell, .studio-shell[data-mode] {
+    --color-st-fg: #111;
+    --color-st-muted: #555;
+    --color-st-line: #000;
+    background: #fff;
+    color: #111;
+    padding: 0 0 70px;
+  }
+  .studio-aurora { display: none; }
+  .studio-shell .glass { background: #fff; border-color: #ddd; box-shadow: none; backdrop-filter: none; break-inside: avoid; }
+  .studio-shell table { break-inside: auto; }
+  .studio-shell[data-mode] .text-aurora { background: none; color: #111; }
 }
